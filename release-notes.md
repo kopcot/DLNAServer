@@ -8,6 +8,16 @@ worth telling you about is added to the version it belongs to.
 
 ---
 
+## 2.1
+
+**A scan no longer empties a media folder because part of it failed to mount.** When a scan would remove more than a quarter of what is listed under one of your media folders, and at least 200 entries - files and folders counted together - it now removes none of them, leaves everything under that folder listed as it was, and writes an error to the log naming the folder and the numbers. That is what a share or a disc inside a media folder that did not mount looks like; an ordinary clear-out, or anything smaller, is removed as before. New and changed files are still picked up while removals are held back.
+
+If the files really are gone, send `POST /manage/allowNextDeletions` to the media port from your own network. It starts a scan that removes them, once; the scan after it is held to the limit again. The permission is forgotten when the server restarts, and a scan that finds nothing over the limit uses it up anyway, so it cannot be left waiting for a later accident.
+
+**Taking a media folder out of the settings follows the same rule.** Everything that was listed under a folder you remove from, or narrow in, the settings goes with it, so a folder holding 200 entries or more now stays listed after such a change, and the log says why. Send `POST /manage/allowNextDeletions` once to let it go.
+
+Upgrading costs nothing: the index is kept and no rescan is needed.
+
 ## 2.0
 
 **The admin pages have a new look.** They now share the colours and shapes of the server's own icon - the one your television shows in its list of sources and your browser shows on the tab - and that icon sits beside the server's name at the top of the menu, so the pages and the server are easy to recognise as the same thing. Sections are soft cards on a quiet grey page, the page you are on is marked in the icon's light blue, and the pages follow your device's light or dark setting. Text, links and buttons are easier to read in both, and a keyboard now shows clearly where it is on every page.

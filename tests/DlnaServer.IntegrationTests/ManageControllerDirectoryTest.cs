@@ -54,6 +54,7 @@ namespace DlnaServer.IntegrationTests
             _ = services.AddSingleton<ISourceFolderChecker, SourceFolderChecker>();
             _ = services.AddSingleton<IServedFileCache, NoOpServedFileCache>();
             _ = services.AddSingleton<ILibraryIndexLock, LibraryIndexLock>();
+            _ = services.AddSingleton<IDeletionBreakerOverride, DeletionBreakerOverride>();
             _ = services.AddSingleton<IOptionsMonitor<DlnaOptions>>(new StaticOptionsMonitor<DlnaOptions>(options));
 
             _provider = services.BuildServiceProvider();

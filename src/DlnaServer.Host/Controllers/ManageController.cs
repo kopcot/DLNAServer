@@ -652,6 +652,26 @@ namespace DlnaServer.Host.Controllers
         }
 
         /// <summary>
+        /// Lets the next scan remove past the mass-removal limit, once, and starts that scan.
+        /// </summary>
+        /// <remarks>
+        /// The scan is requested as well because periodic rescans ship off: without one, the armed
+        /// override could wait weeks for an unrelated file change. See <see cref="IDeletionBreakerOverride"/>.
+        /// </remarks>
+        [HttpPost("allowNextDeletions")]
+        public IActionResult AllowNextDeletions(
+            [FromServices] IDeletionBreakerOverride deletionOverride,
+            [FromServices] ILibraryScanSignal scanSignal)
+        {
+            deletionOverride.Arm();
+            scanSignal.RequestScan();
+
+            LogDeletionOverrideArmed(HttpContext.Connection.RemoteIpAddress?.ToString());
+
+            return Ok("armed; a scan has been requested and may remove past the safety limit once");
+        }
+
+        /// <summary>
         /// Refuses renderer traffic for a period.
         /// </summary>
         /// <remarks>

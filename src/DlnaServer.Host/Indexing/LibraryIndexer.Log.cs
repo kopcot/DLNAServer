@@ -114,5 +114,72 @@ namespace DlnaServer.Host.Indexing
             Level = LogLevel.Information,
             Message = "Subtitles: {LinkedCount} file(s) newly linked to their media, {UnlinkedCount} link(s) dropped")]
         private partial void LogSubtitlesLinked(int linkedCount, int unlinkedCount);
+
+        /// <summary>
+        /// Error, not Warning: the index now disagrees with the disc until an operator decides, and this
+        /// line is the only place that says so.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 16,
+            Level = LogLevel.Error,
+            Message = "Removals held back under '{SourceFolder}': this scan would remove {RowsToDelete} of its "
+                + "{IndexedRows} indexed row(s) - {FilesToDelete} file(s) and {FoldersToDelete} folder(s) - which "
+                + "is more than a quarter and at least 200. That is what a failed mount looks like, so nothing "
+                + "under it was removed, pruned or unlinked. If those files really are gone, "
+                + "POST /manage/allowNextDeletions and the next scan removes them once")]
+        private partial void LogRemovalHeldBack(
+            string sourceFolder,
+            int rowsToDelete,
+            int indexedRows,
+            int filesToDelete,
+            int foldersToDelete);
+
+        /// <summary>
+        /// Warning: the safety limit was deliberately bypassed, and a later reader of the log needs to see
+        /// that it was the override and not a defect that let these removals through.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 17,
+            Level = LogLevel.Warning,
+            Message = "Removals {Group} went past the safety limit because the one-time override was armed: "
+                + "{RowsToDelete} of {IndexedRows} indexed row(s)")]
+        private partial void LogRemovalOverridden(string group, int rowsToDelete, int indexedRows);
+
+        [LoggerMessage(
+            EventId = 18,
+            Level = LogLevel.Information,
+            Message = "The one-time removal override was used up by this scan with nothing to let through")]
+        private partial void LogOverrideUnused();
+
+        [LoggerMessage(
+            EventId = 19,
+            Level = LogLevel.Debug,
+            Message = "Removal check {Group}: {RowsToDelete} of {IndexedRows} indexed row(s) ({FilesToDelete} "
+                + "file(s), {FoldersToDelete} folder(s)) - within the limit")]
+        private partial void LogRemovalWithinLimit(
+            string group,
+            int rowsToDelete,
+            int indexedRows,
+            int filesToDelete,
+            int foldersToDelete);
+
+        /// <summary>
+        /// Error, as <see cref="LogRemovalHeldBack"/>. Its own event because the usual cause is different:
+        /// a source folder taken out of the configuration rather than a failed mount.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 20,
+            Level = LogLevel.Error,
+            Message = "Removals held back outside every configured source folder: this scan would remove "
+                + "{RowsToDelete} of the {IndexedRows} indexed row(s) no configured source folder covers any "
+                + "more - {FilesToDelete} file(s) and {FoldersToDelete} folder(s) - which is more than a "
+                + "quarter and at least 200. Taking a source folder out of the configuration, or narrowing "
+                + "it, removes everything indexed under it; nothing was removed, pruned or unlinked. If that "
+                + "is what you meant, POST /manage/allowNextDeletions and the next scan removes them once")]
+        private partial void LogUncoveredRemovalHeldBack(
+            int rowsToDelete,
+            int indexedRows,
+            int filesToDelete,
+            int foldersToDelete);
     }
 }

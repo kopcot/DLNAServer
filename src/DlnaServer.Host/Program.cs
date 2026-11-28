@@ -247,6 +247,9 @@ namespace DlnaServer.Host
             _ = builder.Services.AddSingleton(restartSignal);
             _ = builder.Services.AddSingleton(databaseResetSignal);
             _ = builder.Services.AddSingleton<ILibraryScanSignal, LibraryScanSignal>();
+
+            // Inside the container on purpose, unlike the two signals above: a restart disarms it.
+            _ = builder.Services.AddSingleton<IDeletionBreakerOverride, DeletionBreakerOverride>();
             _ = builder.Services.AddSingleton<ILibraryChangeSignal, LibraryChangeSignal>();
             _ = builder.Services.AddSingleton<IDatabaseReadySignal, DatabaseReadySignal>();
 

@@ -93,6 +93,22 @@ echo 'fs.inotify.max_user_watches=524288' | sudo tee /etc/sysctl.d/99-dlna-inoti
 If raising the limit is not an option, `Library.UsePeriodicRescan` is the fallback - see the Docker
 notes on why a bind mount already needs it for a different reason.
 
+## Files that are gone are still listed
+
+Look in `logs/app.log` for an error starting *Removals held back*. A scan that would remove more than a
+quarter of what is indexed under one media folder, and at least 200 entries - files and folders counted
+together - removes none of it, because that is what a share or disc that failed to mount inside a media
+folder looks like ([ADR 0040](ADR/0040-removal-limit-is-two-constants.md)). The line names the folder,
+how many entries would have gone and how many it holds. *Removals held back outside every configured
+source folder* is the same thing for a folder taken out of, or narrowed in, the settings: everything that
+was indexed under it is due to go, so a folder of 200 entries or more always trips it.
+
+If the mount failed, fix it; the next scan finds the files again and nothing was lost. If the files really
+are gone, or the settings change was meant, send `curl -X POST http://<server>:<media port>/manage/allowNextDeletions`
+from the local network. It starts a scan that removes them past the limit once - the log says
+*went past the safety limit because the one-time override was armed* - and the next scan is held to the
+limit again. A restart forgets an override nobody used.
+
 ## The index is empty or missing files
 
 A folder is hidden by `Library.ExcludeFolders` matching on whole path segments, or the scan has not run

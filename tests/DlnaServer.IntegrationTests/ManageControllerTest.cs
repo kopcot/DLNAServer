@@ -155,6 +155,27 @@ namespace DlnaServer.IntegrationTests
                     "because the listing reports the identifier the renderer was given");
         }
 
+        /// <summary>
+        /// Periodic rescans ship off, so arming without a scan could leave the override waiting for weeks.
+        /// </summary>
+        [Test]
+        public async Task AllowNextDeletions_ArmsTheOverrideAndRequestsAScan()
+        {
+            // Arrange
+            var deletionOverride = new DeletionBreakerOverride();
+            using var scanSignal = new LibraryScanSignal();
+
+            // Act
+            var result = _controller.AllowNextDeletions(deletionOverride, scanSignal);
+
+            // Assert
+            result.Should().BeOfType<OkObjectResult>("because arming always succeeds");
+            deletionOverride.TryConsume().Should().BeTrue(
+                "because the next scan must find the override armed");
+            (await scanSignal.WaitForRequestAsync(TimeSpan.Zero, CancellationToken.None)).Should().BeTrue(
+                "because the endpoint starts the scan the override is for");
+        }
+
         [Test]
         public void Stop_AsksTheHostToShutDown()
         {

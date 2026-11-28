@@ -56,6 +56,7 @@ flowchart TB
         Ready["DatabaseReadySignal"]
         ScanSignal["LibraryScanSignal"]
         ResetSignal["DatabaseResetSignal"]
+        Override["DeletionBreakerOverride (in memory)"]
         Subscriptions["SubscriptionStore (in memory)"]
     end
 
@@ -85,6 +86,8 @@ flowchart TB
     Manage -- "reads" --> Repositories
     Manage -- "clears" --> Cache
     Manage -- "refuses stop while pending" --> ResetSignal
+    Manage -- "arms the removal override" --> Override
+    Manage -- "requests a scan" --> ScanSignal
 
     AdminUi -- "reads and edits" --> Repositories
     Upload -- "writes files" --> Disc
@@ -99,6 +102,7 @@ flowchart TB
     Indexer -- "walks" --> Scanner
     Scanner -- "reads" --> Disc
     Indexer -- "writes the index, links subtitles" --> Repositories
+    Indexer -- "consumes once" --> Override
     Processing -- "claims pending, saves results" --> Repositories
     Processing -- "extracts" --> Processor
     Processor -- "reads" --> Disc
@@ -122,7 +126,7 @@ flowchart TB
     class SsdpListener,SsdpNotifier,ContentDirectory,ConnectionManager,AvTransport,Events,FileServer,Manage,Resolver,Cache,CacheFill protocol
     class AdminUi,Upload,AdminMedia admin
     class Watcher,Indexer,Scanner,Processing,Processor library
-    class Repositories,Db,Initializer,Ready,ScanSignal,ResetSignal,Subscriptions state
+    class Repositories,Db,Initializer,Ready,ScanSignal,ResetSignal,Override,Subscriptions state
     class Disc disc
 ```
 

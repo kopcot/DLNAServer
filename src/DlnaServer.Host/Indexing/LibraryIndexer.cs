@@ -37,6 +37,20 @@ namespace DlnaServer.Host.Indexing
         /// </remarks>
         private const int MaxPrunePasses = 64;
 
+        /// <summary>
+        /// The fewest rows one pass must want to remove from a group before the removal limit applies.
+        /// </summary>
+        /// <remarks>
+        /// Two constants rather than settings - see ADR 0040. Below this a pass removes freely, however
+        /// large a share of a small folder that is.
+        /// </remarks>
+        private const int MassDeletionMinimumRows = 200;
+
+        /// <summary>
+        /// The share of a group's indexed rows, in percent, one pass may remove before it is held back.
+        /// </summary>
+        private const int MassDeletionMaximumPercent = 25;
+
         private readonly ILibraryScanner _scanner;
         private readonly IMediaDirectoryRepository _directories;
         private readonly IMediaFileRepository _files;
@@ -45,6 +59,7 @@ namespace DlnaServer.Host.Indexing
         private readonly IServedFileCache _fileCache;
         private readonly ILibraryIndexLock _indexLock;
         private readonly ILibraryChangeSignal _changes;
+        private readonly IDeletionBreakerOverride _deletionOverride;
         private readonly IOptionsMonitor<DlnaOptions> _options;
         private readonly ILogger<LibraryIndexer> _logger;
 
@@ -57,6 +72,7 @@ namespace DlnaServer.Host.Indexing
             IServedFileCache fileCache,
             ILibraryIndexLock indexLock,
             ILibraryChangeSignal changes,
+            IDeletionBreakerOverride deletionOverride,
             IOptionsMonitor<DlnaOptions> options,
             ILogger<LibraryIndexer> logger)
         {
@@ -68,6 +84,7 @@ namespace DlnaServer.Host.Indexing
             _fileCache = fileCache;
             _indexLock = indexLock;
             _changes = changes;
+            _deletionOverride = deletionOverride;
             _options = options;
             _logger = logger;
         }
@@ -130,50 +147,67 @@ namespace DlnaServer.Host.Indexing
 
             if (unusable.Count == 0)
             {
+                var isSourceFolderFallback = DlnaOptionsDefaults.IsSourceFolderFallback(options.Library);
+                var tallies = CreateRemovalTallies(scanOptions.SourceFolders);
+
                 // Reconcile after adding, so a file that moved is re-added under its new path before the old
                 // row is removed - the alternative briefly drops it out of the library. Reconciliation then
                 // recognises the two halves as one file and carries the original row across.
-                var (updated, removed, movedOrRenamed, isFileReconcileHalted) = await ReconcileFilesAsync(
+                var (updated, movedOrRenamed, isHalted) = await ReconcileFilesAsync(
                     scanOptions.SourceFolders,
                     insertedPaths,
+                    isSourceFolderFallback,
+                    tallies,
                     cancellationToken);
 
                 // A move or a rename is one row that changed path, so it is reported as an update - and the
                 // insert it superseded is taken back off the added count, which would otherwise report a
                 // moved file as both an arrival and a departure.
                 updatedFiles = updated + movedOrRenamed;
-                removedFiles = removed;
                 addedFiles -= movedOrRenamed;
 
                 // A source folder that turned unusable part-way stops every later stage that deletes too.
-                if (!isFileReconcileHalted)
+                if (!isHalted)
                 {
-                    (removedDirectories, var isDirectoryReconcileHalted) = await ReconcileDirectoriesAsync(
+                    isHalted = await ReconcileDirectoriesAsync(
                         scanOptions,
-                        DlnaOptionsDefaults.IsSourceFolderFallback(options.Library),
+                        isSourceFolderFallback,
+                        tallies,
+                        cancellationToken);
+                }
+
+                if (!isHalted)
+                {
+                    // Both walks are done, so every group's whole removal is known before any of it happens.
+                    HoldBackMassRemovals(tallies);
+
+                    (removedFiles, removedDirectories, isHalted) = await RemoveCollectedAsync(
+                        scanOptions.SourceFolders,
+                        tallies,
+                        cancellationToken);
+                }
+
+                if (!isHalted)
+                {
+                    removedDirectories += await PruneEmptyDirectoriesAsync(
+                        scanOptions,
+                        directoryKeys,
+                        tallies,
                         cancellationToken);
 
-                    if (!isDirectoryReconcileHalted)
+                    // After reconciliation, which may carry a moved file's old row across and delete the
+                    // new one, and under the same gate: an unmounted volume must not look like every
+                    // subtitle gone. Nothing under a held-back group is unlinked either.
+                    var (linked, unlinked) = await _subtitles.SyncAutomaticAsync(
+                        subtitlesByDirectory,
+                        scanOptions.ExcludedFolderNames,
+                        scanOptions.SubtitleTypes,
+                        path => !IsHeldBack(path, scanOptions.SourceFolders, tallies) && IsDefinitelyAbsent(path),
+                        cancellationToken);
+
+                    if (linked + unlinked > 0)
                     {
-                        removedDirectories += await PruneEmptyDirectoriesAsync(
-                            scanOptions,
-                            directoryKeys,
-                            cancellationToken);
-
-                        // After reconciliation, which may carry a moved file's old row across and delete the
-                        // new one, and under the same gate: an unmounted volume must not look like every
-                        // subtitle gone.
-                        var (linked, unlinked) = await _subtitles.SyncAutomaticAsync(
-                            subtitlesByDirectory,
-                            scanOptions.ExcludedFolderNames,
-                            scanOptions.SubtitleTypes,
-                            IsDefinitelyAbsent,
-                            cancellationToken);
-
-                        if (linked + unlinked > 0)
-                        {
-                            LogSubtitlesLinked(linked, unlinked);
-                        }
+                        LogSubtitlesLinked(linked, unlinked);
                     }
                 }
             }
@@ -354,25 +388,38 @@ namespace DlnaServer.Host.Indexing
         }
 
         /// <summary>
-        /// Walks the indexed files, dropping those whose file is gone and re-stamping those that changed.
+        /// Walks the indexed files, collecting those whose file is gone and re-stamping those that changed.
         /// </summary>
         /// <remarks>
-        /// Paged by path rather than by offset: rows are deleted as the pass runs, and an offset would
-        /// skip records once earlier ones disappear.
+        /// Paged by path rather than by offset: a move carries a row onto a new path while the pass runs,
+        /// and an offset would skip or repeat records when that happens.
+        /// <para>
+        /// Nothing is deleted here. A gone file's identifier goes to its group's tally, and
+        /// <see cref="RemoveCollectedAsync"/> deletes once the whole pass is known - the removal limit
+        /// needs the total before the first delete. Moves and content updates still apply page by page.
+        /// A row seen absent on the first page is therefore deleted at the end of the walk rather than
+        /// right after its page; the per-chunk re-check covers a root that drops in between, and a
+        /// nested folder that reappears inside that window is re-added by the next pass.
+        /// </para>
         /// <para>
         /// The source folders are checked again before each page is applied, and the pass halts - that
         /// page included - once one has turned unusable. See <see cref="HasSourceFolderBecomeUnusable"/>.
         /// </para>
         /// </remarks>
-        private async Task<(int Updated, int Removed, int MovedOrRenamed, bool IsHalted)> ReconcileFilesAsync(
+        private async Task<(int Updated, int MovedOrRenamed, bool IsHalted)> ReconcileFilesAsync(
             IReadOnlyList<string> sourceFolders,
             IReadOnlySet<string> insertedPaths,
+            bool isSourceFolderFallback,
+            RemovalTally[] tallies,
             CancellationToken cancellationToken)
         {
             var updated = 0;
-            var removed = 0;
             var movedOrRenamed = 0;
             string? cursor = null;
+
+            // A moved row is visited again under its new path when that sorts after the cursor, and
+            // must not count twice toward its group's size.
+            var movedThisPass = new HashSet<Guid>();
 
             while (true)
             {
@@ -397,7 +444,22 @@ namespace DlnaServer.Host.Indexing
 
                 foreach (var indexed in page)
                 {
+                    var tally = tallies[FindRemovalGroup(indexed.FullPath, sourceFolders)];
+
+                    if (!movedThisPass.Contains(indexed.PublicId))
+                    {
+                        tally.IndexedRows++;
+                    }
+
                     var info = new FileInfo(indexed.FullPath);
+
+                    // Outside every source folder, and not on the fallback: ReconcileDirectoriesAsync removes
+                    // its folder whatever is on disc, and the cascade takes this row - so it counts toward
+                    // the limit even though its file is still there.
+                    if (info.Exists && tally.SourceFolder is null && !isSourceFolderFallback)
+                    {
+                        tally.CascadedRows++;
+                    }
 
                     if (!info.Exists)
                     {
@@ -438,7 +500,7 @@ namespace DlnaServer.Host.Indexing
                 // before any of its "missing" rows are acted on.
                 if (missing.Count > 0 && HasSourceFolderBecomeUnusable(sourceFolders))
                 {
-                    return (updated, removed, movedOrRenamed, true);
+                    return (updated, movedOrRenamed, true);
                 }
 
                 // Before anything is deleted: a row missing from its path is usually a deletion, but it
@@ -448,29 +510,16 @@ namespace DlnaServer.Host.Indexing
                 var moved = await MoveOrRenameFilesAsync(missing, insertedPaths, cancellationToken);
 
                 movedOrRenamed += moved.Count;
-
-                var deletable = new List<Guid>(missing.Count - moved.Count);
+                movedThisPass.UnionWith(moved);
 
                 for (var index = 0; index < missing.Count; index++)
                 {
-                    if (!moved.Contains(missing[index].PublicId))
+                    var gone = missing[index];
+
+                    if (!moved.Contains(gone.PublicId))
                     {
-                        deletable.Add(missing[index].PublicId);
+                        tallies[FindRemovalGroup(gone.FullPath, sourceFolders)].Files.Add(gone.PublicId);
                     }
-                }
-
-                var (deleted, abandonedThumbnailPaths) = await _files.RemoveByPublicIdsAsync(
-                    deletable,
-                    cancellationToken);
-
-                removed += deleted;
-
-                // The preview outlives the media it was made from: it sits in a folder scanning is
-                // configured to skip, so nothing would ever look at it again. The same clean-up a move
-                // does, for the same reason.
-                for (var index = 0; index < abandonedThumbnailPaths.Count; index++)
-                {
-                    TryDeleteAbandonedThumbnail(abandonedThumbnailPaths[index]);
                 }
 
                 updated += await _files.UpdateContentAsync(changed, cancellationToken);
@@ -485,7 +534,7 @@ namespace DlnaServer.Host.Indexing
                 }
             }
 
-            return (updated, removed, movedOrRenamed, false);
+            return (updated, movedOrRenamed, false);
         }
 
         /// <summary>
@@ -741,13 +790,20 @@ namespace DlnaServer.Host.Indexing
         /// them - every identifier regenerated and a full preview pass to follow. A folder that is
         /// genuinely gone from disc is still removed.
         /// </para>
+        /// <para>
+        /// Like the file walk, this only collects: every folder to drop goes to its group's tally - the
+        /// folders no source folder covers forming a group of their own - and
+        /// <see cref="RemoveCollectedAsync"/> deletes. It reads only disc and configuration, never the file
+        /// rows, so collecting before the file deletes changes nothing it decides.
+        /// </para>
         /// </remarks>
-        private async Task<(int Removed, bool IsHalted)> ReconcileDirectoriesAsync(
+        /// <returns><see langword="true"/> when a source folder turned unusable and the walk halted.</returns>
+        private async Task<bool> ReconcileDirectoriesAsync(
             LibraryScanRequest scanOptions,
             bool isSourceFolderFallback,
+            RemovalTally[] tallies,
             CancellationToken cancellationToken)
         {
-            var removed = 0;
             var keptUncovered = 0;
             string? cursor = null;
 
@@ -764,13 +820,18 @@ namespace DlnaServer.Host.Indexing
 
                 cursor = page[^1].FullPath;
 
-                var missing = new List<Guid>(page.Count);
+                var hasMissing = false;
 
                 foreach (var indexed in page)
                 {
+                    var tally = tallies[FindRemovalGroup(indexed.FullPath, scanOptions.SourceFolders)];
+
+                    tally.IndexedRows++;
+
                     if (IsDirectoryDefinitelyAbsent(indexed.FullPath))
                     {
-                        missing.Add(indexed.PublicId);
+                        tally.Directories.Add(indexed.PublicId);
+                        hasMissing = true;
                         continue;
                     }
 
@@ -785,16 +846,15 @@ namespace DlnaServer.Host.Indexing
                         continue;
                     }
 
-                    missing.Add(indexed.PublicId);
+                    tally.Directories.Add(indexed.PublicId);
+                    hasMissing = true;
                 }
 
                 // The same re-check as the file pass, and it matters more here: a directory delete cascades.
-                if (missing.Count > 0 && HasSourceFolderBecomeUnusable(scanOptions.SourceFolders))
+                if (hasMissing && HasSourceFolderBecomeUnusable(scanOptions.SourceFolders))
                 {
-                    return (removed, true);
+                    return true;
                 }
-
-                removed += await _directories.RemoveByPublicIdsAsync(missing, cancellationToken);
             }
 
             if (keptUncovered > 0)
@@ -802,7 +862,210 @@ namespace DlnaServer.Host.Indexing
                 LogFallbackKeptUncoveredFolders(string.Join(", ", scanOptions.SourceFolders), keptUncovered);
             }
 
-            return (removed, false);
+            return false;
+        }
+
+        /// <summary>
+        /// Marks every group whose collected removals look like a mass deletion as held back.
+        /// </summary>
+        /// <remarks>
+        /// Runs once per pass, and only when the pass got this far - a pass the unusable-folder gate
+        /// stopped never reaches it. That is also the only place the one-time override is consumed, and
+        /// it is consumed even when nothing would have been held back: an override left armed would
+        /// otherwise sit until it waved through some later, real incident. See ADR 0040 for the limit.
+        /// </remarks>
+        private void HoldBackMassRemovals(RemovalTally[] tallies)
+        {
+            var isOverridden = _deletionOverride.TryConsume();
+            var isOverrideUsed = false;
+
+            for (var index = 0; index < tallies.Length; index++)
+            {
+                var tally = tallies[index];
+                var rowsToDelete = tally.RowsToDelete;
+
+                if (rowsToDelete == 0)
+                {
+                    continue;
+                }
+
+                var group = DescribeRemovalGroup(tally);
+                var filesToDelete = tally.Files.Count + tally.CascadedRows;
+
+                if (!IsMassDeletion(rowsToDelete, tally.IndexedRows))
+                {
+                    LogRemovalWithinLimit(group, rowsToDelete, tally.IndexedRows, filesToDelete, tally.Directories.Count);
+                    continue;
+                }
+
+                if (isOverridden)
+                {
+                    isOverrideUsed = true;
+                    LogRemovalOverridden(group, rowsToDelete, tally.IndexedRows);
+                    continue;
+                }
+
+                tally.IsHeldBack = true;
+
+                if (tally.SourceFolder is null)
+                {
+                    LogUncoveredRemovalHeldBack(rowsToDelete, tally.IndexedRows, filesToDelete, tally.Directories.Count);
+                }
+                else
+                {
+                    LogRemovalHeldBack(
+                        tally.SourceFolder,
+                        rowsToDelete,
+                        tally.IndexedRows,
+                        filesToDelete,
+                        tally.Directories.Count);
+                }
+            }
+
+            if (isOverridden && !isOverrideUsed)
+            {
+                LogOverrideUnused();
+            }
+        }
+
+        /// <summary>
+        /// Whether removing <paramref name="rowsToDelete"/> of a group's <paramref name="indexedRows"/>
+        /// is the shape a failed mount leaves rather than a real deletion.
+        /// </summary>
+        /// <remarks>
+        /// More than a quarter AND at least 200, both. Exactly a quarter is still allowed. <c>internal</c>
+        /// so the integration tests can pin the boundaries without building 800-row trees.
+        /// </remarks>
+        internal static bool IsMassDeletion(int rowsToDelete, int indexedRows)
+        {
+            return rowsToDelete >= MassDeletionMinimumRows
+                && rowsToDelete * 100L > indexedRows * (long)MassDeletionMaximumPercent;
+        }
+
+        /// <summary>
+        /// Deletes what the two walks collected, for every group that was not held back.
+        /// </summary>
+        /// <remarks>
+        /// Files first, then folders, in <see cref="BatchSize"/> chunks, with the unusable-folder re-check
+        /// before each chunk - the walks may have taken minutes, and a share that dropped since would
+        /// otherwise be emptied by the very deletes collected while it was up. The folders no source
+        /// folder covers are a group like any root, so the limit applies to them too.
+        /// </remarks>
+        private async Task<(int FilesRemoved, int DirectoriesRemoved, bool IsHalted)> RemoveCollectedAsync(
+            IReadOnlyList<string> sourceFolders,
+            RemovalTally[] tallies,
+            CancellationToken cancellationToken)
+        {
+            var filesRemoved = 0;
+            var directoriesRemoved = 0;
+            var files = CollectRemovable(tallies, static tally => tally.Files);
+
+            for (var start = 0; start < files.Count; start += BatchSize)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (HasSourceFolderBecomeUnusable(sourceFolders))
+                {
+                    return (filesRemoved, directoriesRemoved, true);
+                }
+
+                var (deleted, abandonedThumbnailPaths) = await _files.RemoveByPublicIdsAsync(
+                    files.GetRange(start, Math.Min(BatchSize, files.Count - start)),
+                    cancellationToken);
+
+                filesRemoved += deleted;
+
+                // The preview outlives the media it was made from: it sits in a folder scanning is
+                // configured to skip, so nothing would ever look at it again. The same clean-up a move
+                // does, for the same reason.
+                for (var index = 0; index < abandonedThumbnailPaths.Count; index++)
+                {
+                    TryDeleteAbandonedThumbnail(abandonedThumbnailPaths[index]);
+                }
+            }
+
+            var directories = CollectRemovable(tallies, static tally => tally.Directories);
+
+            for (var start = 0; start < directories.Count; start += BatchSize)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (HasSourceFolderBecomeUnusable(sourceFolders))
+                {
+                    return (filesRemoved, directoriesRemoved, true);
+                }
+
+                directoriesRemoved += await _directories.RemoveByPublicIdsAsync(
+                    directories.GetRange(start, Math.Min(BatchSize, directories.Count - start)),
+                    cancellationToken);
+            }
+
+            return (filesRemoved, directoriesRemoved, false);
+        }
+
+        private static List<Guid> CollectRemovable(RemovalTally[] tallies, Func<RemovalTally, List<Guid>> select)
+        {
+            var removable = new List<Guid>();
+
+            for (var index = 0; index < tallies.Length; index++)
+            {
+                if (!tallies[index].IsHeldBack)
+                {
+                    removable.AddRange(select(tallies[index]));
+                }
+            }
+
+            return removable;
+        }
+
+        /// <summary>
+        /// One tally per configured source folder, in the same order, plus a last one for everything no
+        /// source folder covers.
+        /// </summary>
+        private static RemovalTally[] CreateRemovalTallies(IReadOnlyList<string> sourceFolders)
+        {
+            var tallies = new RemovalTally[sourceFolders.Count + 1];
+
+            for (var index = 0; index < sourceFolders.Count; index++)
+            {
+                tallies[index] = new RemovalTally(sourceFolders[index]);
+            }
+
+            tallies[sourceFolders.Count] = new RemovalTally(sourceFolder: null);
+
+            return tallies;
+        }
+
+        /// <summary>
+        /// The index of the tally a path belongs to: its source folder's, or the last one when none covers it.
+        /// </summary>
+        /// <remarks>
+        /// The source folders are normalised, so nested ones are already gone and a path lies under one
+        /// at most - see <see cref="NormaliseSourceFolders"/>.
+        /// </remarks>
+        private static int FindRemovalGroup(string fullPath, IReadOnlyList<string> sourceFolders)
+        {
+            for (var index = 0; index < sourceFolders.Count; index++)
+            {
+                if (StoredPath.IsUnder(fullPath, sourceFolders[index]))
+                {
+                    return index;
+                }
+            }
+
+            return sourceFolders.Count;
+        }
+
+        private static bool IsHeldBack(string fullPath, IReadOnlyList<string> sourceFolders, RemovalTally[] tallies)
+        {
+            return tallies[FindRemovalGroup(fullPath, sourceFolders)].IsHeldBack;
+        }
+
+        private static string DescribeRemovalGroup(RemovalTally tally)
+        {
+            return tally.SourceFolder is null
+                ? "outside every configured source folder"
+                : $"under '{tally.SourceFolder}'";
         }
 
         /// <summary>
@@ -832,6 +1095,7 @@ namespace DlnaServer.Host.Indexing
         private async Task<int> PruneEmptyDirectoriesAsync(
             LibraryScanRequest scanOptions,
             Dictionary<string, Guid> discovered,
+            RemovalTally[] tallies,
             CancellationToken cancellationToken)
         {
             var removed = 0;
@@ -857,10 +1121,12 @@ namespace DlnaServer.Host.Indexing
                     // Hidden folders are exempt: hiding is meant to retire a folder without discarding its
                     // rows, and the scanner does not enumerate an excluded folder at all, so without this
                     // adding a name to ExcludeFolders would cost the subtree's metadata and thumbnails.
+                    // A held-back group is exempt too: its removals wait for the operator, pruning included.
                     var prunable = page
                         .Where(indexed =>
                             !discovered.ContainsKey(indexed.FullPath)
-                            && !PathExclusion.IsHidden(indexed.FullPath, scanOptions.ExcludedFolderNames))
+                            && !PathExclusion.IsHidden(indexed.FullPath, scanOptions.ExcludedFolderNames)
+                            && !IsHeldBack(indexed.FullPath, scanOptions.SourceFolders, tallies))
                         .Select(static indexed => indexed.PublicId)
                         .ToArray();
 
@@ -1309,6 +1575,48 @@ namespace DlnaServer.Host.Indexing
             }
 
             return FileSystemDate.Resolve(info.CreationTimeUtc, info.LastWriteTimeUtc);
+        }
+
+        /// <summary>
+        /// What one pass wants to remove from one group - a configured source folder, or everything no
+        /// source folder covers - and how big that group is.
+        /// </summary>
+        /// <remarks>
+        /// Rows, not cascade results: a gone file counts once in <see cref="Files"/>, a gone folder once
+        /// in <see cref="Directories"/>, and the files under a gone folder are found gone by the file
+        /// walk on their own. The one exception is <see cref="CascadedRows"/>. Identifiers only, never
+        /// paths: a whole 25,000-row library is about 400 KB of them.
+        /// </remarks>
+        private sealed class RemovalTally
+        {
+            public RemovalTally(string? sourceFolder)
+            {
+                SourceFolder = sourceFolder;
+            }
+
+            /// <summary>
+            /// The source folder, or <see langword="null"/> for the group no source folder covers.
+            /// </summary>
+            public string? SourceFolder { get; }
+
+            /// <summary>
+            /// Every indexed file and folder row in the group, hidden ones included.
+            /// </summary>
+            public int IndexedRows { get; set; }
+
+            public List<Guid> Files { get; } = [];
+
+            public List<Guid> Directories { get; } = [];
+
+            /// <summary>
+            /// File rows that are still on disc but go anyway, by cascade, with a folder that configuration
+            /// no longer covers.
+            /// </summary>
+            public int CascadedRows { get; set; }
+
+            public bool IsHeldBack { get; set; }
+
+            public int RowsToDelete => Files.Count + Directories.Count + CascadedRows;
         }
     }
 }
