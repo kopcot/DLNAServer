@@ -16,6 +16,8 @@ If the files really are gone, send `POST /manage/allowNextDeletions` to the medi
 
 **Taking a media folder out of the settings follows the same rule.** Everything that was listed under a folder you remove from, or narrow in, the settings goes with it, so a folder holding 200 entries or more now stays listed after such a change, and the log says why. Send `POST /manage/allowNextDeletions` once to let it go.
 
+Both can also be done from the admin pages: *Allow the next scan to remove them*, under *Removals held back* on *Maintenance*, does the same after a confirming click.
+
 Upgrading costs nothing: the index is kept and no rescan is needed.
 
 ## 2.0

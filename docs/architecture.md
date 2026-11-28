@@ -90,6 +90,7 @@ flowchart TB
     Manage -- "requests a scan" --> ScanSignal
 
     AdminUi -- "reads and edits" --> Repositories
+    AdminUi -- "arms the removal override" --> Override
     Upload -- "writes files" --> Disc
     Upload -- "requests a scan" --> ScanSignal
     Upload -- "records device destinations" --> Repositories

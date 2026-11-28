@@ -105,7 +105,8 @@ was indexed under it is due to go, so a folder of 200 entries or more always tri
 
 If the mount failed, fix it; the next scan finds the files again and nothing was lost. If the files really
 are gone, or the settings change was meant, send `curl -X POST http://<server>:<media port>/manage/allowNextDeletions`
-from the local network. It starts a scan that removes them past the limit once - the log says
+from the local network, or press *Allow the next scan to remove them* under *Removals held back* on
+Maintenance and confirm. Either starts a scan that removes them past the limit once - the log says
 *went past the safety limit because the one-time override was armed* - and the next scan is held to the
 limit again. A restart forgets an override nobody used.
 

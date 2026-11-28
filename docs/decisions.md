@@ -1092,6 +1092,7 @@ intended, and it is why anything the UI needs from the host arrives through an a
 | Restart the host in place | `IRestartSignal` | `Core.Hosting` |
 | Rebuild the database on next start | `IDatabaseResetSignal` | `Core.Hosting` |
 | Start an indexing pass | `ILibraryScanSignal` | `Core.Hosting` |
+| Let the next scan remove past the limit | `IDeletionBreakerOverride` | `Core.Hosting` |
 | Serialise a circuit's database work | `IAdminOperationGate` | `Core.Hosting` |
 | Empty the index | `IIndexMaintenance` | `DlnaServer.Persistence` (public) |
 

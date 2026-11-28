@@ -1,6 +1,6 @@
 # Admin UI components - what exists and where it is used
 
-**Last refreshed: 2026-11-10**, by reading `src/DlnaServer.Admin` and `tests/DlnaServer.UiTests` after the 2.0 restyle and its fixes (history section 6zb).
+**Last refreshed: 2026-11-28**, by reading `src/DlnaServer.Admin` and `tests/DlnaServer.UiTests` for the removal breaker's Maintenance panel (history section 6zh).
 
 **Stale check:** on every read, compare the date above with today. More than 14 days old, or older than
 the newest commit touching `src/DlnaServer.Admin` (`git log -1 --format=%cs -- src/DlnaServer.Admin`) →
@@ -56,7 +56,7 @@ Render mode: **I** = `InteractiveServer` (a SignalR circuit), **S** = static ser
 | `/admin/cache` | `FileCache` | I | APB | Recently served files | (pinned stats); Files in memory (N) | Notice, PageHeader, Panel, Scroller, StatGrid, StatTile |
 | `/admin/settings` | `Settings` | I | - | Settings | Server; Library; Uploads; Previews; File types (c); Subtitle types (c); Recently served files (c); Compatibility (c); Database (c) | CheckField, CollapsiblePanel, ExtensionMapEditor, FormField, Notice, PageHeader, Panel, SubtitleTypeEditor |
 | `/admin/settings/temporary` | `TemporarySettings` | I | - | Temporary settings | Show temporarily hidden folders; Show where each value comes from; Television traffic | Notice, PageHeader, Panel |
-| `/admin/maintenance` | `Maintenance` | I | APB | Maintenance | Look for changes now; Rebuild details and previews; All metadata read from files; Subscriptions; Rebuild from scratch; Server | ConfirmActionPair, DataTable, MetaList, MetaRow, Notice, PageHeader, Panel, Provenance |
+| `/admin/maintenance` | `Maintenance` | I | APB | Maintenance | Look for changes now; Removals held back; Rebuild details and previews; All metadata read from files; Subscriptions; Rebuild from scratch; Server | ConfirmActionPair, DataTable, MetaList, MetaRow, Notice, PageHeader, Panel, Provenance |
 | `/admin/help` | `Help` | S | - | Help | thirteen topic panels, from *What this server is* to *Where things are kept* | PageHeader, Panel |
 | `/admin/about` | `About` | S | - | About | This server; What your televisions are told; Copyright; Getting started | DataTable, MetaList, MetaRow, PageHeader, Panel |
 | `/admin/{*path}` - every other admin address, malformed ids included | `UnknownAddress` | S | - | Not found (404) | - | PageNotFound |
@@ -105,14 +105,14 @@ Files = how many pages and components use it. Required parameters are in **bold*
 | `<SearchPanel>` | Pinned collapsible filter box with Search, Reset and the result count | **Filters**, Summary, HasSearched, IsRunning, ResultCount, Limit, OnSearch, OnReset | CollapsiblePanel > `.actions` > `button.primary` | 2 | SearchFiles, SearchFolders |
 | `<StatGrid>` | Grid laying out a row of StatTiles | ChildContent | `div.grid` | 2 | Dashboard, FileCache |
 | `<StatTile>` | One labelled figure; `IsOverTarget` colours it as a warning | **Label**, Source, IsOverTarget, ChildContent | `div.stat` > `.label` + `.value` | 2 | Dashboard, FileCache |
-| `<ConfirmActionPair>` | Two irreversible actions, each armed by a first click and confirmed or cancelled by a second | **FirstLabel**, **FirstConfirmLabel**, OnFirst, **SecondLabel**, **SecondConfirmLabel**, OnSecond, Disabled, OnArmed | `div.actions` > `button.go` / `button.stop` | 1 | Maintenance |
+| `<ConfirmActionPair>` | One or two irreversible actions, each armed by a first click and confirmed or cancelled by a second; without a SecondLabel it is a single confirmable button | **FirstLabel**, **FirstConfirmLabel**, OnFirst, SecondLabel, SecondConfirmLabel, OnSecond, Disabled, OnArmed | `div.actions` > `button.go` / `button.stop` | 1 | Maintenance |
 | `<ExtensionMapEditor>` | The file-type map, one editable row per extension | **Rows** | DataTable rows, `.checkrow`, `button.stop` | 1 | Settings |
 | `<FieldPair>` | A from/to pair of filters kept on one grid row | ChildContent | `div.fieldpair` | 1 | SearchFiles |
 | `<FileTypeEditor>` | Corrects one file's MIME type and compatibility profile | **File**, OnCompleted | CollapsiblePanel, `button.primary` | 1 | Preview |
 | `<MediaTile>` | Thumbnail card for one media file | **File**, **Href** | `a.tile` (`.kindbadge`, `.kindicon`, `.subbadge`, `.noimg`, `.caption`) | 1 | FileList |
 | `<NavMenu>` | The sidebar navigation | - | `ul.nav` | 1 | MainLayout |
 | `<PageNotFound>` | An address that leads nowhere, inside the layout; sets 404 while prerendering and logs it | Title (default *Not found*), **ChildContent** | PageHeader + Panel | 3 | Library, UnknownAddress, Routes |
-| `<ShowMore>` | "Showing N of M" and the button fetching the next page; nothing once all are shown | **Shown**, **Total**, **Noun**, Source, Disabled, OnMore | `p.muted` + button | 1 | Library |
+| `<ShowMore>` | "Showing N of M" and the button fetching the next page; nothing once all are shown | Shown, Total, **Noun**, Source, Disabled, OnMore | `p.muted` + button | 1 | Library |
 | `<SubtitleEditor>` | The subtitle and lyrics files linked to one media file, and how to change them | **File**, OnCompleted | Panel, `.checks` / `.checkrow`, `.verdict`, `.missing` | 1 | Preview |
 | `<SubtitleTypeEditor>` | The subtitle types, one editable row per extension | **Rows** | DataTable rows, `.checkrow`, `button.stop` | 1 | Settings |
 
@@ -136,7 +136,7 @@ and structure, never on a styling class, so a reskin is free to change classes -
 
 | Hook | Where | Test |
 |---|---|---|
-| The page's first `h1` carries the title in the *Pages* table | every page | `AdminPagesTest`, `LibraryPagesTest` |
+| The page's first `h1` carries the title in the *Pages* table | every menu page, and Preview (the file's title) | `AdminPagesTest`, `LibraryPagesTest` |
 | `link[rel='stylesheet']` resolves on the admin port | `App.razor` | `AdminPagesTest` |
 | Every menu route has a displayed `nav a[href=…]`, and the *Search folders* one opens that page; no `/admin/upload` while uploads are off | `NavMenu` | `AdminPagesTest` |
 | Links inside `main` keep their `href` prefix (`/admin/library/`, `/admin/preview/`, `/admin/photo/`) and the folder or file name as their text, and are displayed | `FolderList`, `MediaTile`, Preview | `LibraryPagesTest`, `SearchPagesTest` |
@@ -146,7 +146,8 @@ and structure, never on a styling class, so a reskin is free to change classes -
 | `input#modelName` and `button` *Save* | Settings | `SettingsPagesTest` |
 | `dt` *Model* followed by its `dd` | About (`MetaRow`) | `SettingsPagesTest` |
 | A panel's `h2` is a direct child of the panel, so `//h2[…]/..` reaches its buttons | `Panel` | `MaintenancePageTest`, `SettingsPagesTest` |
-| *Server* panel: *Restart server* → *Confirm restart* / *Cancel* | Maintenance (`ConfirmActionPair`) | `MaintenancePageTest` |
+| *Server* panel: *Restart server* → *Confirm restart* / *Cancel*, and *Stop server* still offered beside it | Maintenance (`ConfirmActionPair`) | `MaintenancePageTest` |
+| *Removals held back* panel: *Allow the next scan to remove them* → *Confirm*, then a notice containing *may remove past the limit, once*, and the panel's only `button` | Maintenance (`ConfirmActionPair`, `Notice`) | `MaintenancePageTest` |
 | *Show temporarily hidden folders* panel: *Show now* / *Hide now* | TemporarySettings | `SettingsPagesTest` |
 | *Television traffic* panel: *Block* → *Unblock now*, and a `p` starting *Blocked until* while blocked | TemporarySettings | `SettingsPagesTest` |
 | "Uploading is switched off" in `main` and no `input[type='file']` while uploads are off | Upload | `UploadPageTest` |

@@ -1990,6 +1990,43 @@ namespace DlnaServer.IntegrationTests
         }
 
         /// <summary>
+        /// A renamed folder's rows are walked twice - under the old path, then moved, under the new one -
+        /// and must count once toward the root's size.
+        /// </summary>
+        /// <remarks>
+        /// 500 files renamed from <c>a</c> to <c>z</c>, which sorts after it, and 250 files of <c>m</c>
+        /// vanishing: 252 of 754 rows (33 %) counted once, but 252 of 1,254 (20 %) if the moved rows counted
+        /// twice. Every file has its own size, so each move has exactly one candidate.
+        /// </remarks>
+        [Test]
+        public async Task IndexAsync_WhenAFolderIsRenamedDuringAMassRemoval_CountsItsRowsOnce()
+        {
+            // Arrange
+            for (var index = 0; index < 500; index++)
+            {
+                _ = CreateFile(Path.Combine("a", $"{index:D4}.mkv"), sizeInBytes: index + 1);
+            }
+
+            for (var index = 0; index < 250; index++)
+            {
+                _ = CreateFile(Path.Combine("m", $"{index:D4}.mkv"), sizeInBytes: 1_000 + index);
+            }
+
+            _ = await IndexAsync();
+
+            Directory.Move(Path.Combine(_mediaRoot, "a"), Path.Combine(_mediaRoot, "z"));
+            Directory.Delete(Path.Combine(_mediaRoot, "m"), recursive: true);
+
+            // Act
+            var result = await IndexAsync();
+
+            // Assert
+            result.FilesUpdated.Should().Be(500, "because every renamed file keeps its row and is reported as moved");
+            result.FilesRemoved.Should().Be(0,
+                "because 250 vanished files are a third of the root once the moved rows are counted once");
+        }
+
+        /// <summary>
         /// Two passes at once with one override: they serialise on the index lock, so one removes and the
         /// other finds nothing left.
         /// </summary>

@@ -126,7 +126,8 @@ namespace DlnaServer.Host.Indexing
                 + "{IndexedRows} indexed row(s) - {FilesToDelete} file(s) and {FoldersToDelete} folder(s) - which "
                 + "is more than a quarter and at least 200. That is what a failed mount looks like, so nothing "
                 + "under it was removed, pruned or unlinked. If those files really are gone, "
-                + "POST /manage/allowNextDeletions and the next scan removes them once")]
+                + "POST /manage/allowNextDeletions, or press Allow the next scan to remove them on Maintenance, and the "
+                + "next scan removes them once")]
         private partial void LogRemovalHeldBack(
             string sourceFolder,
             int rowsToDelete,
@@ -175,7 +176,8 @@ namespace DlnaServer.Host.Indexing
                 + "more - {FilesToDelete} file(s) and {FoldersToDelete} folder(s) - which is more than a "
                 + "quarter and at least 200. Taking a source folder out of the configuration, or narrowing "
                 + "it, removes everything indexed under it; nothing was removed, pruned or unlinked. If that "
-                + "is what you meant, POST /manage/allowNextDeletions and the next scan removes them once")]
+                + "is what you meant, POST /manage/allowNextDeletions, or press Allow the next scan to remove them on "
+                + "Maintenance, and the next scan removes them once")]
         private partial void LogUncoveredRemovalHeldBack(
             int rowsToDelete,
             int indexedRows,
