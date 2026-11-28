@@ -33,6 +33,15 @@ updates:
       # the same advisories, so moving forward is not the fix.
       - dependency-name: "System.Security.Cryptography.Xml"
         update-types: [ "version-update:semver-major" ]
+      # A major of these follows a .NET major: EF Core 10 and Microsoft.Extensions.*/System.* 11 need net10,
+      # while global.json pins the 8.0 SDK and every project targets net8.0. Moving is a framework change made by
+      # hand, never a Dependabot merge - ADR 0035 entry 23.
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: [ "version-update:semver-major" ]
+      - dependency-name: "System.*"
+        update-types: [ "version-update:semver-major" ]
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: [ "version-update:semver-major" ]
 
   - package-ecosystem: "github-actions"
     directory: "/"
