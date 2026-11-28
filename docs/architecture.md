@@ -91,6 +91,7 @@ flowchart TB
 
     AdminUi -- "reads and edits" --> Repositories
     AdminUi -- "arms the removal override" --> Override
+    AdminUi -- "requests a scan" --> ScanSignal
     Upload -- "writes files" --> Disc
     Upload -- "requests a scan" --> ScanSignal
     Upload -- "records device destinations" --> Repositories
@@ -103,7 +104,7 @@ flowchart TB
     Indexer -- "walks" --> Scanner
     Scanner -- "reads" --> Disc
     Indexer -- "writes the index, links subtitles" --> Repositories
-    Indexer -- "consumes once" --> Override
+    Indexer -- "takes at each pass start" --> Override
     Processing -- "claims pending, saves results" --> Repositories
     Processing -- "extracts" --> Processor
     Processor -- "reads" --> Disc

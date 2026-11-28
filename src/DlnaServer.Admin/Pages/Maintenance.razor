@@ -56,9 +56,11 @@
     <p class="muted">
         A look through your folders that would remove more than a quarter of what is listed under one of
         them, and at least 200 entries, removes none of it and writes an error to the log instead - that is
-        what a share or disc that failed to mount looks like. The same goes for a folder taken out of the
-        settings. If those files really are gone, let the next look remove them. It happens once, the look
-        starts straight away, and a restart forgets it.
+        what a share or disc that failed to mount usually looks like. A smaller part of a folder that fails
+        to mount is still removed, so this catches the large ones only. The same goes for a folder taken
+        out of the settings: it is no longer listed, but stays known until you let it go. If those files
+        really are gone, let the next look remove them. The look starts straight away and it happens once;
+        a restart forgets it, and a look that cannot reach your folders uses it up without removing anything.
     </p>
     <ConfirmActionPair FirstLabel="Allow the next scan to remove them" FirstConfirmLabel="Confirm"
                        OnFirst="AllowNextDeletions" OnArmed="ClearMessage" />
