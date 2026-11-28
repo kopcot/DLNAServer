@@ -237,7 +237,16 @@ Each is recorded in [decisions.md](../decisions.md) section 7, *CI and release t
 - **Fix:** 2026-11-10 - both base images are named by tag, without a digest, and the Dependabot docker entry is removed; the compose files that build set `pull: true`. Host 1.3.1110, so `tag-release.yml` releases an image on 8.0.33. Recorded as [0037](0037-base-images-by-tag-not-digest.md), which reverses the pin.
 - **Prevent / detect:** the unpinned tag - the next build takes Microsoft's patch with no commit. Trivy in every image build stays the detector; a recurrence on the .NET runtime now means Microsoft has not shipped the fix yet, or a cached base was used where `--pull` was missing. The scan still fails, correctly, on a fixable advisory in a NuGet package the app ships, which needs a pin or a Dependabot merge (entries 16 and 17).
 
-## Run index - 63 failed runs
+### 22. Every admin UI test failed on a console error from `blazor.web.js` - Chrome refuses `unload`
+
+- **Workflow / job:** `.NET` -> `Build and test (ubuntu-latest)`; `Tag and release` -> `Release (v2.1.1128) / Build, test and publish the artifact`; `Full test suite`
+- **Runs:** first 2026-11-28, nightly run 46138930847 on `7c19ce3` (the nightly of 2026-11-27, 45992257492, was green); then 46183061900 and 46183061871 on `619071a`, 46183480259 (PR #57), 46186691995 on `cd6793e`. Reproduced locally on Chrome 158.0.8127.89.
+- **Error:** `Failed!  - Failed:    21, Passed:     4, Skipped:     0, Total:    25 - DlnaServer.UiTests.dll`, each with `Expected errors to be empty because an error in the console means a page broke while the test drove it, but found at least these items {"http://127.0.0.1:34461/_framework/blazor.web.js 0 Permissions policy violation: unload is not allowed in this document."}`
+- **Root cause:** Chrome 158 refuses `unload` listeners by default and logs each attempt as a console error. `blazor.web.js`, the framework's script and the only one the admin pages load, registers one, so every page logged it and every fixture's tear-down (`AdminBrowser.AssertAfterTest`, and `AssertCircuitWithoutError`) failed the test. Nothing in this repository changed; the runner's Chrome did. `release.yml` runs the UI tests, so `v2.1.1128` was tagged and never released.
+- **Fix:** the commit *Start the UI tests' Chrome with the unload deprecation switched off* (2026-11-28) - `AdminBrowser` passes `--disable-features=DeprecateUnload`, so the console stays a detector for our own pages rather than learning to ignore one message. 25 of 25 locally on Chrome 158. `2.1.1128` stays unreleased; the fix ships with the next Host bump.
+- **Prevent / detect:** the nightly full suite, which caught it first. Remove the flag once a .NET 8 servicing release ships a `blazor.web.js` without the listener - [decisions.md](../decisions.md) section 7, *Test traps*.
+
+## Run index - 68 failed runs
 
 | Entry | Runs |
 | --- | --- |
@@ -258,5 +267,6 @@ Each is recorded in [decisions.md](../decisions.md) section 7, *CI and release t
 | 17 | 38534069416, 38614114837, 38614888627, 38701898636, 38869429641 |
 | 18 | 38614114898 |
 | 21 | 41813144859, 42008531399, 42201125787, 42359966301, 42468555375, 42603452612 |
+| 22 | 46138930847, 46183061900, 46183061871, 46183480259, 46186691995 |
 
 Entries 11, 19 and 20 have no failed run. Run 35789559743 failed on two causes and is counted under both 3 and 7.

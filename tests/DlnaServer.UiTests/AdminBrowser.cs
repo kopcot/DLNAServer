@@ -41,6 +41,10 @@ namespace DlnaServer.UiTests
             // Desktop width keeps the navigation visible; the phone layout folds it behind a menu button.
             options.AddArguments("--headless=new", "--window-size=1366,900");
 
+            // Chrome 158 logs blazor.web.js's own unload handler as a console error, failing every test (2026-11-28).
+            // Remove once a .NET 8 servicing release ships a blazor.web.js without that handler.
+            options.AddArgument("--disable-features=DeprecateUnload");
+
             // Ubuntu's user-namespace restriction breaks the sandbox on runners, and only loopback is visited.
             if (OperatingSystem.IsLinux())
             {
