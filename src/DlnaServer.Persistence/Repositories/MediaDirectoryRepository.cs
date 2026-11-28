@@ -157,6 +157,7 @@ namespace DlnaServer.Persistence.Repositories
                 {
                     PublicId = d.PublicId,
                     FullPath = d.FullPath,
+                    IsSourceRoot = d.IsSourceRoot,
                 })
                 .ToListAsync(cancellationToken);
         }
@@ -188,6 +189,7 @@ namespace DlnaServer.Persistence.Repositories
                 {
                     PublicId = d.PublicId,
                     FullPath = d.FullPath,
+                    IsSourceRoot = d.IsSourceRoot,
                 })
                 .ToListAsync(cancellationToken);
         }

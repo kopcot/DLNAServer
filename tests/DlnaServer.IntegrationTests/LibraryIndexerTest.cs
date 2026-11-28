@@ -27,13 +27,18 @@ namespace DlnaServer.IntegrationTests
         private const int AbsenceUnknownEventId = 8;
         private const int RemovalHeldBackEventId = 16;
         private const int OverrideUnusedEventId = 18;
+        private const int RemovalWithinLimitEventId = 19;
         private const int UncoveredRemovalHeldBackEventId = 20;
+        private const int OverrideSpentUnusedEventId = 22;
+        private const int SourceRootHiddenEventId = 23;
+        private const int OverrideCutShortEventId = 24;
 
         private string _mediaRoot = null!;
         private string _databasePath = null!;
         private ServiceProvider _provider = null!;
 
-        // One override and one log recorder per test, shared by every pass it runs, whichever helper runs it.
+        // One override and one log recorder per test, shared by the fixture's provider and both IndexAsync
+        // helpers. CreateProvider and the inline providers of older tests keep their own and never arm one.
         private DeletionBreakerOverride _deletionOverride = null!;
         private RecordingLoggerProvider _logs = null!;
 
@@ -2064,6 +2069,218 @@ namespace DlnaServer.IntegrationTests
                 "because the rows are removed exactly once, by whichever pass held the lock first");
             _deletionOverride.TryConsume().Should().BeFalse(
                 "because the override was used up by that pass");
+        }
+
+        /// <summary>
+        /// The override is taken by the next pass to start, and a pass the unusable-folder gate stops spends
+        /// it unused - it must not survive to wave through whatever a later, ungated pass finds.
+        /// </summary>
+        [Test]
+        public async Task IndexAsync_WhenTheOverrideIsArmedAndASourceFolderIsUnusable_SpendsItUnused()
+        {
+            // Arrange
+            CreateFiles(relativeFolder: "keep", count: 60);
+            CreateFiles(relativeFolder: "gone", count: 250);
+            _ = await IndexAsync();
+
+            Directory.Delete(Path.Combine(_mediaRoot, "gone"), recursive: true);
+            _deletionOverride.Arm();
+
+            // Act
+            var gated = await IndexWithCheckerAsync(checker: new LaterUnusableSourceFolderChecker(usableChecks: 0));
+            var afterwards = await IndexAsync();
+
+            // Assert
+            gated.FilesRemoved.Should().Be(0,
+                "because a pass the gate stops removes nothing");
+            afterwards.FilesRemoved.Should().Be(0,
+                "because the gated pass spent the override, so the next pass is held to the limit again");
+            _deletionOverride.TryConsume().Should().BeFalse(
+                "because the override is taken at the start of a pass, whether or not it reaches the check");
+            _logs.Entries.Where(static entry => entry.EventId.Id == OverrideSpentUnusedEventId && entry.Level == LogLevel.Warning)
+                .Should().ContainSingle(
+                    "because the operator has to be told the override was used up by a pass that never decided");
+        }
+
+        /// <summary>
+        /// An override that let a removal through is spent even when a halt then cuts the removal short -
+        /// not re-armed - and the log says so, so the operator knows to arm it again.
+        /// </summary>
+        /// <remarks>
+        /// The checker answers usable for the gate, the file page and the folder page, then unusable before
+        /// the first delete chunk.
+        /// </remarks>
+        [Test]
+        public async Task IndexAsync_WhenAHaltCutsShortARemovalTheOverrideLetThrough_SaysItIsSpent()
+        {
+            // Arrange
+            CreateFiles(relativeFolder: "keep", count: 60);
+            CreateFiles(relativeFolder: "gone", count: 250);
+            _ = await IndexAsync();
+
+            Directory.Delete(Path.Combine(_mediaRoot, "gone"), recursive: true);
+            _deletionOverride.Arm();
+
+            // Act
+            var result = await IndexWithCheckerAsync(checker: new LaterUnusableSourceFolderChecker(usableChecks: 3));
+
+            // Assert
+            result.FilesRemoved.Should().Be(0,
+                "because the delete phase halts before its first chunk");
+            _deletionOverride.TryConsume().Should().BeFalse(
+                "because a halt does not re-arm the override - that is the fail-closed choice");
+            _logs.Entries.Where(static entry => entry.EventId.Id == OverrideCutShortEventId && entry.Level == LogLevel.Warning)
+                .Should().ContainSingle(
+                    "because the operator has to be told the override is gone and the removal unfinished");
+        }
+
+        /// <summary>
+        /// A source folder taken out of the settings stays indexed while its removal is held back, but it
+        /// is no longer listed as a source folder - and comes back when it is configured again.
+        /// </summary>
+        [Test]
+        public async Task IndexAsync_WhenASourceFolderLeavesTheConfigurationAndIsHeldBack_HidesItFromTheSourceFolders()
+        {
+            // Arrange
+            CreateFiles(relativeFolder: "A", count: 250);
+            CreateFiles(relativeFolder: "B", count: 20);
+
+            var folderA = Path.Combine(_mediaRoot, "A");
+            var options = CreateOptions();
+            options.Library.SourceFolders = [folderA, Path.Combine(_mediaRoot, "B")];
+            _ = await IndexAsync(options: options, checker: new SourceFolderChecker());
+
+            var rootA = await Directories().GetByPathAsync(fullPath: folderA, cancellationToken: CancellationToken.None);
+            options.Library.SourceFolders = [Path.Combine(_mediaRoot, "B")];
+
+            // Act
+            var heldBack = await IndexAsync(options: options, checker: new SourceFolderChecker());
+            var listedWhileHeldBack = await Directories().GetSourceRootsAsync(cancellationToken: CancellationToken.None);
+            var lookedUpWhileHeldBack = await Directories().GetByPublicIdAsync(
+                publicId: rootA!.PublicId,
+                cancellationToken: CancellationToken.None);
+
+            options.Library.SourceFolders = [folderA, Path.Combine(_mediaRoot, "B")];
+            _ = await IndexAsync(options: options, checker: new SourceFolderChecker());
+            var listedAgain = await Directories().GetSourceRootsAsync(cancellationToken: CancellationToken.None);
+
+            // Assert
+            heldBack.TotalFiles.Should().Be(270,
+                "because A's rows are held back, not removed");
+            listedWhileHeldBack.Select(static root => root.Name).Should().Equal(["B"],
+                "because a folder taken out of the settings must not stay listed to every television");
+            lookedUpWhileHeldBack.Should().NotBeNull(
+                "because lookup by identifier is not a listing, so a renderer mid-stream is not cut off");
+            listedAgain.Select(static root => root.Name).Should().Equal(["A", "B"],
+                "because configuring the folder again makes it a source folder again");
+            _logs.Entries.Should().Contain(static entry => entry.EventId.Id == SourceRootHiddenEventId,
+                "because the log has to say why the folder disappeared from the listings");
+        }
+
+        /// <summary>
+        /// A source folder taken out of the settings while part of it cannot be read: the rows whose
+        /// absence cannot be told still go with the folder by cascade, so they count toward the limit.
+        /// </summary>
+        /// <remarks>
+        /// The unreadable part is a folder replaced by a file of the same name, which Windows refuses to
+        /// list - an IO error, so "could not tell". Linux reports it as not there at all, so there the rows
+        /// count as gone instead; either way they count, and the group is 263 of its 263 rows.
+        /// </remarks>
+        [Test]
+        public async Task IndexAsync_WhenASourceFolderLeavesTheConfigurationWhilePartlyUnreadable_CountsEveryRowItWouldTake()
+        {
+            // Arrange
+            CreateFiles(relativeFolder: Path.Combine("A", "keep"), count: 10);
+            CreateFiles(relativeFolder: Path.Combine("A", "sub"), count: 250);
+            CreateFiles(relativeFolder: "B", count: 20);
+
+            var options = CreateOptions();
+            options.Library.SourceFolders = [Path.Combine(_mediaRoot, "A"), Path.Combine(_mediaRoot, "B")];
+            _ = await IndexAsync(options: options, checker: new SourceFolderChecker());
+
+            Directory.Delete(Path.Combine(_mediaRoot, "A", "sub"), recursive: true);
+            File.WriteAllBytes(Path.Combine(_mediaRoot, "A", "sub"), [1]);
+            options.Library.SourceFolders = [Path.Combine(_mediaRoot, "B")];
+
+            // Act
+            var result = await IndexAsync(options: options, checker: new SourceFolderChecker());
+
+            // Assert
+            result.DirectoriesRemoved.Should().Be(0,
+                "because removing A's folder would cascade all 263 of its rows, readable or not");
+            result.TotalFiles.Should().Be(280,
+                "because every row under A is held back until the operator confirms");
+        }
+
+        /// <summary>
+        /// The limit is judged against the whole source folder, so a nested mount holding about a tenth of
+        /// it that fails to come up IS removed - logged only at Debug.
+        /// </summary>
+        /// <remarks>
+        /// Pins the known limit of the per-source-folder basis (ADR 0040; detecting a failed sub-folder on
+        /// its own is open work in decisions.md section 7b). 2,550 files in 5 folders; 250 files and 2
+        /// folders go, and the emptied mountpoint is pruned - 252 of 2,555 rows, 9.9 %.
+        /// </remarks>
+        [Test]
+        public async Task IndexAsync_WhenANestedFolderOfATenthOfTheRootVanishes_StillRemovesIt()
+        {
+            // Arrange
+            CreateFiles(relativeFolder: "keep", count: 2_300);
+            CreateFiles(relativeFolder: Path.Combine("mount", "a"), count: 125);
+            CreateFiles(relativeFolder: Path.Combine("mount", "b"), count: 125);
+            _ = await IndexAsync();
+
+            Directory.Delete(Path.Combine(_mediaRoot, "mount"), recursive: true);
+            _ = Directory.CreateDirectory(Path.Combine(_mediaRoot, "mount"));
+
+            // Act
+            var result = await IndexAsync();
+
+            // Assert
+            result.FilesRemoved.Should().Be(250,
+                "because 252 of 2,555 rows is under a quarter of the source folder, however much of its mount it is");
+            result.DirectoriesRemoved.Should().Be(3,
+                "because both vanished folders go, and the emptied mountpoint is pruned after them");
+            _logs.Entries.Where(static entry => entry.EventId.Id == RemovalWithinLimitEventId)
+                .Should().ContainSingle(
+                    "because a removal within the limit is logged once, at Debug")
+                .Which.Level.Should().Be(LogLevel.Debug,
+                    "because nothing about it is held back, so it is no Warning");
+        }
+
+        /// <summary>
+        /// An empty leaf inside a held-back group is not pruned: pruning waits for the operator too.
+        /// </summary>
+        /// <remarks>
+        /// The leaf is made by a move - the only way one arises inside a held-back group, since a vanished
+        /// folder is collected rather than pruned. <c>src</c> stays on disc, empty, so nothing but the
+        /// exemption keeps its row: the scanner no longer offers it and it is not definitely absent.
+        /// </remarks>
+        [Test]
+        public async Task IndexAsync_WhenTheBreakerTrips_DoesNotPruneAnEmptiedFolderInThatRoot()
+        {
+            // Arrange
+            CreateFiles(relativeFolder: "keep", count: 60);
+            CreateFiles(relativeFolder: "gone", count: 250);
+            var source = CreateFile(relativePath: Path.Combine("src", "film.mkv"), sizeInBytes: 4_242);
+            _ = await IndexAsync();
+
+            Directory.Delete(Path.Combine(_mediaRoot, "gone"), recursive: true);
+            File.Move(source, Path.Combine(_mediaRoot, "keep", "film.mkv"));
+
+            // Act
+            var result = await IndexAsync();
+
+            // Assert
+            result.FilesUpdated.Should().Be(1,
+                "because the moved file keeps its row, which leaves src empty");
+            result.DirectoriesRemoved.Should().Be(0,
+                "because the root is held back, pruning included");
+            (await Directories().GetByPathAsync(
+                    fullPath: Path.Combine(_mediaRoot, "src"),
+                    cancellationToken: CancellationToken.None))
+                .Should().NotBeNull(
+                    "because the emptied folder's row waits for the operator with the rest of the root");
         }
 
         private static bool CanList(string folder)

@@ -170,7 +170,9 @@ namespace DlnaServer.IntegrationTests
 
             // Assert
             result.Should().BeOfType<OkObjectResult>(
-                "because arming always succeeds");
+                "because arming always succeeds")
+                .Which.Value.Should().BeEquivalentTo(new { Armed = true, ScanRequested = true },
+                    "because the endpoint answers in JSON like its sibling state changes");
             deletionOverride.TryConsume().Should().BeTrue(
                 "because the next scan must find the override armed");
             (await scanSignal.WaitForRequestAsync(timeout: TimeSpan.Zero, cancellationToken: CancellationToken.None))

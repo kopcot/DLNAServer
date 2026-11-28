@@ -668,7 +668,7 @@ namespace DlnaServer.Host.Controllers
 
             LogDeletionOverrideArmed(HttpContext.Connection.RemoteIpAddress?.ToString());
 
-            return Ok("armed; a scan has been requested and may remove past the safety limit once");
+            return Ok(new { Armed = true, ScanRequested = true });
         }
 
         /// <summary>

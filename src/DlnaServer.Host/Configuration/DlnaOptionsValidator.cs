@@ -522,10 +522,10 @@ namespace DlnaServer.Host.Configuration
 
                 // Ordinal, not OrdinalIgnoreCase. The target is Linux, where two paths differing only in
                 // case are two different directories - and MediaDirectoryEntityConfiguration makes
-                // FullPath case-sensitive for that reason. LibraryIndexer.IsInsideAnySourceFolder compares
-                // ordinally too; this was the outlier, and folding case here could refuse to boot over a
-                // directory that merely shares a prefix. Unlike StoredPath.IsUnder, which that method now
-                // calls, this misses a cache under a root source folder - harmless while the cache folder
+                // FullPath case-sensitive for that reason. LibraryIndexer.FindRemovalGroup, its coverage
+                // test, compares ordinally too; this was the outlier, and folding case here could refuse to
+                // boot over a directory that merely shares a prefix. Unlike StoredPath.IsUnder, which that
+                // method calls, this misses a cache under a root source folder - harmless while the cache folder
                 // is unused, because Thumbnails.SubFolderName is required.
                 if (!TryResolveFullPath(folder, out var sourceRoot))
                 {

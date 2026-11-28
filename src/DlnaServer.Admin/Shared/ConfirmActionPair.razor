@@ -50,6 +50,9 @@
     [Parameter]
     public string SecondLabel { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The second action's confirm button. Required whenever <see cref="SecondLabel"/> is set.
+    /// </summary>
     [Parameter]
     public string SecondConfirmLabel { get; set; } = string.Empty;
 
@@ -75,6 +78,19 @@
     }
 
     private Slot? _armed;
+
+    /// <remarks>
+    /// The pairing [EditorRequired] used to enforce before the second action became optional: a second
+    /// button without a confirm label would arm into an empty green button.
+    /// </remarks>
+    protected override void OnParametersSet()
+    {
+        if (!string.IsNullOrEmpty(SecondLabel) && string.IsNullOrEmpty(SecondConfirmLabel))
+        {
+            throw new InvalidOperationException(
+                $"{nameof(ConfirmActionPair)}: {nameof(SecondConfirmLabel)} is required when {nameof(SecondLabel)} is set.");
+        }
+    }
 
     private async Task ArmAsync(Slot slot)
     {

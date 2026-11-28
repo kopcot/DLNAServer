@@ -187,5 +187,54 @@ namespace DlnaServer.Host.Indexing
             int indexedRows,
             int filesToDelete,
             int foldersToDelete);
+
+        /// <summary>
+        /// Information: the pass that starts after the override was armed has taken it, whatever it finds.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 21,
+            Level = LogLevel.Information,
+            Message = "This scan took the one-time removal override: groups over the removal limit will be "
+                + "let through once it reaches the removal check")]
+        private partial void LogOverrideTaken();
+
+        /// <summary>
+        /// Warning: the operator armed the override for a scan that never got to use it, and has to arm it
+        /// again once the cause is gone - a silent loss would read as the override not working.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 22,
+            Level = LogLevel.Warning,
+            Message = "The one-time removal override was used up by a scan that {Reason} before its removal "
+                + "check, so nothing went past the removal limit. Arm it again once the source folders are "
+                + "back if the files really are gone")]
+        private partial void LogOverrideSpentUnused(string reason);
+
+        /// <summary>
+        /// Information: the hold-back already logged EventId 20 at Error; this says what that does to the
+        /// listings, folder by folder.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 23,
+            Level = LogLevel.Information,
+            Message = "'{DirectoryPath}' is no longer a configured source folder and its removal is held back, "
+                + "so it is hidden from Browse and the Library page; its rows are kept until the override "
+                + "lets them go or it is configured again")]
+        private partial void LogHeldBackSourceRootHidden(string directoryPath);
+
+        /// <summary>
+        /// Warning: the override was spent on a removal a halt then cut short, and it is not re-armed - the
+        /// rest of the removal is held back again until the operator arms it once more.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 24,
+            Level = LogLevel.Warning,
+            Message = "The removal the one-time override let past the removal limit was cut short after "
+                + "{FilesRemoved} file(s) and {FoldersRemoved} folder(s), because a source folder turned "
+                + "unusable. The override is used up; arm it again once the source folders are back if the "
+                + "rest really is gone")]
+        private partial void LogOverrideCutShort(
+            int filesRemoved,
+            int foldersRemoved);
     }
 }

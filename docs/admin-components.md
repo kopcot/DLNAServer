@@ -1,6 +1,6 @@
 # Admin UI components - what exists and where it is used
 
-**Last refreshed: 2026-11-28**, by reading `src/DlnaServer.Admin` and `tests/DlnaServer.UiTests` for the removal breaker's Maintenance panel (history section 6zh).
+**Last refreshed: 2026-11-28**, by reading `src/DlnaServer.Admin` and `tests/DlnaServer.UiTests` for the removal breaker's Maintenance panel (history section 6zh) and its review fixes (section 6zi).
 
 **Stale check:** on every read, compare the date above with today. More than 14 days old, or older than
 the newest commit touching `src/DlnaServer.Admin` (`git log -1 --format=%cs -- src/DlnaServer.Admin`) →
@@ -105,7 +105,7 @@ Files = how many pages and components use it. Required parameters are in **bold*
 | `<SearchPanel>` | Pinned collapsible filter box with Search, Reset and the result count | **Filters**, Summary, HasSearched, IsRunning, ResultCount, Limit, OnSearch, OnReset | CollapsiblePanel > `.actions` > `button.primary` | 2 | SearchFiles, SearchFolders |
 | `<StatGrid>` | Grid laying out a row of StatTiles | ChildContent | `div.grid` | 2 | Dashboard, FileCache |
 | `<StatTile>` | One labelled figure; `IsOverTarget` colours it as a warning | **Label**, Source, IsOverTarget, ChildContent | `div.stat` > `.label` + `.value` | 2 | Dashboard, FileCache |
-| `<ConfirmActionPair>` | One or two irreversible actions, each armed by a first click and confirmed or cancelled by a second; without a SecondLabel it is a single confirmable button | **FirstLabel**, **FirstConfirmLabel**, OnFirst, SecondLabel, SecondConfirmLabel, OnSecond, Disabled, OnArmed | `div.actions` > `button.go` / `button.stop` | 1 | Maintenance |
+| `<ConfirmActionPair>` | One or two irreversible actions, each armed by a first click and confirmed or cancelled by a second; without a SecondLabel it is a single confirmable button | **FirstLabel**, **FirstConfirmLabel**, OnFirst, SecondLabel, SecondConfirmLabel (required with SecondLabel - rendering throws without it), OnSecond, Disabled, OnArmed | `div.actions` > `button.go` / `button.stop` | 1 | Maintenance |
 | `<ExtensionMapEditor>` | The file-type map, one editable row per extension | **Rows** | DataTable rows, `.checkrow`, `button.stop` | 1 | Settings |
 | `<FieldPair>` | A from/to pair of filters kept on one grid row | ChildContent | `div.fieldpair` | 1 | SearchFiles |
 | `<FileTypeEditor>` | Corrects one file's MIME type and compatibility profile | **File**, OnCompleted | CollapsiblePanel, `button.primary` | 1 | Preview |
