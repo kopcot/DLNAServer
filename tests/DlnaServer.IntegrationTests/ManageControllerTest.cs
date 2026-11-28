@@ -166,14 +166,16 @@ namespace DlnaServer.IntegrationTests
             using var scanSignal = new LibraryScanSignal();
 
             // Act
-            var result = _controller.AllowNextDeletions(deletionOverride, scanSignal);
+            var result = _controller.AllowNextDeletions(deletionOverride: deletionOverride, scanSignal: scanSignal);
 
             // Assert
-            result.Should().BeOfType<OkObjectResult>("because arming always succeeds");
+            result.Should().BeOfType<OkObjectResult>(
+                "because arming always succeeds");
             deletionOverride.TryConsume().Should().BeTrue(
                 "because the next scan must find the override armed");
-            (await scanSignal.WaitForRequestAsync(TimeSpan.Zero, CancellationToken.None)).Should().BeTrue(
-                "because the endpoint starts the scan the override is for");
+            (await scanSignal.WaitForRequestAsync(timeout: TimeSpan.Zero, cancellationToken: CancellationToken.None))
+                .Should().BeTrue(
+                    "because the endpoint starts the scan the override is for");
         }
 
         [Test]

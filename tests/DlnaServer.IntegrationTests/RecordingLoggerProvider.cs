@@ -7,8 +7,9 @@ namespace DlnaServer.IntegrationTests
     /// Keeps every log entry written through it, so a test can assert that an event was logged.
     /// </summary>
     /// <remarks>
-    /// Registered with <c>services.AddLogging(b => b.AddProvider(provider))</c> only by the tests that
-    /// assert a log line. Every level is recorded, whatever the minimum level elsewhere.
+    /// Registered with <c>services.AddLogging(b => b.AddProvider(provider))</c> by the fixtures that
+    /// assert a log line. It records every entry the logging filter lets through, so a fixture asserting a
+    /// Debug event lowers the minimum level as well.
     /// </remarks>
     internal sealed class RecordingLoggerProvider : ILoggerProvider
     {
@@ -25,14 +26,20 @@ namespace DlnaServer.IntegrationTests
         {
         }
 
-        internal sealed record Entry(string Category, EventId EventId, LogLevel Level, string Message);
+        internal sealed record Entry(
+            string Category,
+            EventId EventId,
+            LogLevel Level,
+            string Message);
 
         private sealed class RecordingLogger : ILogger
         {
             private readonly string _category;
             private readonly ConcurrentQueue<Entry> _entries;
 
-            public RecordingLogger(string category, ConcurrentQueue<Entry> entries)
+            public RecordingLogger(
+                string category,
+                ConcurrentQueue<Entry> entries)
             {
                 _category = category;
                 _entries = entries;

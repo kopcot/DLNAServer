@@ -185,7 +185,7 @@ you did not set up the overlay yourself, confirm it is actually your own overlay
 | `recreateAllFilesInfo` | Both of the above, in one call |
 | `recreateFilesInfo/{id}` | The same for one file |
 | `block/{hours}` / `unblock` | Refuses renderer traffic for a period, and lifts it |
-| `allowNextDeletions` | Lets the next scan remove past the mass-removal limit, once, and starts it ([ADR 0040](ADR/0040-removal-limit-is-two-constants.md)) |
+| `allowNextDeletions` | Lets the next scan remove past the removal limit, once, and starts it ([ADR 0040](ADR/0040-removal-limit-is-two-constants.md)) |
 | `stop` / `restart` | Stops the process, or rebuilds the host in place |
 
 Five places diverge from the reference deliberately, each because its version does not survive a real

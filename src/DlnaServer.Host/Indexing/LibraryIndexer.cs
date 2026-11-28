@@ -44,12 +44,12 @@ namespace DlnaServer.Host.Indexing
         /// Two constants rather than settings - see ADR 0040. Below this a pass removes freely, however
         /// large a share of a small folder that is.
         /// </remarks>
-        private const int MassDeletionMinimumRows = 200;
+        private const int RemovalLimitMinimumRows = 200;
 
         /// <summary>
         /// The share of a group's indexed rows, in percent, one pass may remove before it is held back.
         /// </summary>
-        private const int MassDeletionMaximumPercent = 25;
+        private const int RemovalLimitMaximumPercent = 25;
 
         private readonly ILibraryScanner _scanner;
         private readonly IMediaDirectoryRepository _directories;
@@ -179,7 +179,7 @@ namespace DlnaServer.Host.Indexing
                 if (!isHalted)
                 {
                     // Both walks are done, so every group's whole removal is known before any of it happens.
-                    HoldBackMassRemovals(tallies);
+                    HoldBackRemovalsOverTheLimit(tallies);
 
                     (removedFiles, removedDirectories, isHalted) = await RemoveCollectedAsync(
                         scanOptions.SourceFolders,
@@ -198,11 +198,16 @@ namespace DlnaServer.Host.Indexing
                     // After reconciliation, which may carry a moved file's old row across and delete the
                     // new one, and under the same gate: an unmounted volume must not look like every
                     // subtitle gone. Nothing under a held-back group is unlinked either.
+                    bool MayUnlink(string path)
+                    {
+                        return !IsHeldBack(path, scanOptions.SourceFolders, tallies) && IsDefinitelyAbsent(path);
+                    }
+
                     var (linked, unlinked) = await _subtitles.SyncAutomaticAsync(
                         subtitlesByDirectory,
                         scanOptions.ExcludedFolderNames,
                         scanOptions.SubtitleTypes,
-                        path => !IsHeldBack(path, scanOptions.SourceFolders, tallies) && IsDefinitelyAbsent(path),
+                        MayUnlink,
                         cancellationToken);
 
                     if (linked + unlinked > 0)
@@ -518,7 +523,7 @@ namespace DlnaServer.Host.Indexing
 
                     if (!moved.Contains(gone.PublicId))
                     {
-                        tallies[FindRemovalGroup(gone.FullPath, sourceFolders)].Files.Add(gone.PublicId);
+                        tallies[FindRemovalGroup(gone.FullPath, sourceFolders)].FilesToDelete.Add(gone.PublicId);
                     }
                 }
 
@@ -527,7 +532,7 @@ namespace DlnaServer.Host.Indexing
                 // A file whose bytes changed at the same path: the cache is keyed by path, so the old
                 // payload would keep being served while DIDL advertised the new size. A renderer seeking
                 // by advertised size then gets a short read and gives up. Deliberately not done for the
-                // removals above - a renderer mid-stream must not be cut off because the file went away.
+                // removals in RemoveCollectedAsync - a renderer mid-stream must not be cut off by one.
                 for (var index = 0; index < changedPaths.Count; index++)
                 {
                     _ = _fileCache.Evict(changedPaths[index]);
@@ -769,8 +774,9 @@ namespace DlnaServer.Host.Indexing
         }
 
         /// <summary>
-        /// Drops indexed directories that no longer exist, and those configuration no longer covers.
-        /// Subdirectories and files follow by cascade.
+        /// Collects indexed directories that no longer exist, and those configuration no longer covers,
+        /// into their group's tally; <see cref="RemoveCollectedAsync"/> deletes them, and subdirectories and
+        /// files follow by cascade.
         /// </summary>
         /// <remarks>
         /// Existence alone is not the test. Narrowing <c>SourceFolders</c> from a folder to two of its
@@ -780,7 +786,7 @@ namespace DlnaServer.Host.Indexing
         /// this runs, so removing the old parent does not cascade into them.
         /// <para>
         /// Folders that have merely stopped holding media are not this pass's business - see
-        /// <see cref="PruneEmptyDirectoriesAsync"/>, which runs next and has to work leaf-upwards for
+        /// <see cref="PruneEmptyDirectoriesAsync"/>, which runs after the removals and has to work leaf-upwards for
         /// reasons this pass does not share.
         /// </para>
         /// <para>
@@ -830,7 +836,7 @@ namespace DlnaServer.Host.Indexing
 
                     if (IsDirectoryDefinitelyAbsent(indexed.FullPath))
                     {
-                        tally.Directories.Add(indexed.PublicId);
+                        tally.DirectoriesToDelete.Add(indexed.PublicId);
                         hasMissing = true;
                         continue;
                     }
@@ -846,7 +852,7 @@ namespace DlnaServer.Host.Indexing
                         continue;
                     }
 
-                    tally.Directories.Add(indexed.PublicId);
+                    tally.DirectoriesToDelete.Add(indexed.PublicId);
                     hasMissing = true;
                 }
 
@@ -866,7 +872,7 @@ namespace DlnaServer.Host.Indexing
         }
 
         /// <summary>
-        /// Marks every group whose collected removals look like a mass deletion as held back.
+        /// Marks every group whose collected removals go over the removal limit as held back.
         /// </summary>
         /// <remarks>
         /// Runs once per pass, and only when the pass got this far - a pass the unusable-folder gate
@@ -874,7 +880,7 @@ namespace DlnaServer.Host.Indexing
         /// it is consumed even when nothing would have been held back: an override left armed would
         /// otherwise sit until it waved through some later, real incident. See ADR 0040 for the limit.
         /// </remarks>
-        private void HoldBackMassRemovals(RemovalTally[] tallies)
+        private void HoldBackRemovalsOverTheLimit(RemovalTally[] tallies)
         {
             var isOverridden = _deletionOverride.TryConsume();
             var isOverrideUsed = false;
@@ -890,11 +896,16 @@ namespace DlnaServer.Host.Indexing
                 }
 
                 var group = DescribeRemovalGroup(tally);
-                var filesToDelete = tally.Files.Count + tally.CascadedRows;
+                var filesToDelete = tally.FilesToDelete.Count + tally.CascadedRows;
 
-                if (!IsMassDeletion(rowsToDelete, tally.IndexedRows))
+                if (!IsOverRemovalLimit(rowsToDelete, tally.IndexedRows))
                 {
-                    LogRemovalWithinLimit(group, rowsToDelete, tally.IndexedRows, filesToDelete, tally.Directories.Count);
+                    LogRemovalWithinLimit(
+                        group,
+                        rowsToDelete,
+                        tally.IndexedRows,
+                        filesToDelete,
+                        tally.DirectoriesToDelete.Count);
                     continue;
                 }
 
@@ -909,7 +920,11 @@ namespace DlnaServer.Host.Indexing
 
                 if (tally.SourceFolder is null)
                 {
-                    LogUncoveredRemovalHeldBack(rowsToDelete, tally.IndexedRows, filesToDelete, tally.Directories.Count);
+                    LogUncoveredRemovalHeldBack(
+                        rowsToDelete,
+                        tally.IndexedRows,
+                        filesToDelete,
+                        tally.DirectoriesToDelete.Count);
                 }
                 else
                 {
@@ -918,7 +933,7 @@ namespace DlnaServer.Host.Indexing
                         rowsToDelete,
                         tally.IndexedRows,
                         filesToDelete,
-                        tally.Directories.Count);
+                        tally.DirectoriesToDelete.Count);
                 }
             }
 
@@ -936,10 +951,12 @@ namespace DlnaServer.Host.Indexing
         /// More than a quarter AND at least 200, both. Exactly a quarter is still allowed. <c>internal</c>
         /// so the integration tests can pin the boundaries without building 800-row trees.
         /// </remarks>
-        internal static bool IsMassDeletion(int rowsToDelete, int indexedRows)
+        internal static bool IsOverRemovalLimit(
+            int rowsToDelete,
+            int indexedRows)
         {
-            return rowsToDelete >= MassDeletionMinimumRows
-                && rowsToDelete * 100L > indexedRows * (long)MassDeletionMaximumPercent;
+            return rowsToDelete >= RemovalLimitMinimumRows
+                && rowsToDelete * 100L > indexedRows * (long)RemovalLimitMaximumPercent;
         }
 
         /// <summary>
@@ -958,7 +975,7 @@ namespace DlnaServer.Host.Indexing
         {
             var filesRemoved = 0;
             var directoriesRemoved = 0;
-            var files = CollectRemovable(tallies, static tally => tally.Files);
+            var files = CollectRemovable(tallies, static tally => tally.FilesToDelete);
 
             for (var start = 0; start < files.Count; start += BatchSize)
             {
@@ -984,7 +1001,7 @@ namespace DlnaServer.Host.Indexing
                 }
             }
 
-            var directories = CollectRemovable(tallies, static tally => tally.Directories);
+            var directories = CollectRemovable(tallies, static tally => tally.DirectoriesToDelete);
 
             for (var start = 0; start < directories.Count; start += BatchSize)
             {
@@ -1043,7 +1060,9 @@ namespace DlnaServer.Host.Indexing
         /// The source folders are normalised, so nested ones are already gone and a path lies under one
         /// at most - see <see cref="NormaliseSourceFolders"/>.
         /// </remarks>
-        private static int FindRemovalGroup(string fullPath, IReadOnlyList<string> sourceFolders)
+        private static int FindRemovalGroup(
+            string fullPath,
+            IReadOnlyList<string> sourceFolders)
         {
             for (var index = 0; index < sourceFolders.Count; index++)
             {
@@ -1056,7 +1075,10 @@ namespace DlnaServer.Host.Indexing
             return sourceFolders.Count;
         }
 
-        private static bool IsHeldBack(string fullPath, IReadOnlyList<string> sourceFolders, RemovalTally[] tallies)
+        private static bool IsHeldBack(
+            string fullPath,
+            IReadOnlyList<string> sourceFolders,
+            RemovalTally[] tallies)
         {
             return tallies[FindRemovalGroup(fullPath, sourceFolders)].IsHeldBack;
         }
@@ -1118,9 +1140,8 @@ namespace DlnaServer.Host.Indexing
 
                     cursor = page[^1].FullPath;
 
-                    // Hidden folders are exempt: hiding is meant to retire a folder without discarding its
-                    // rows, and the scanner does not enumerate an excluded folder at all, so without this
-                    // adding a name to ExcludeFolders would cost the subtree's metadata and thumbnails.
+                    // Hidden folders are exempt: hiding retires a folder without discarding its rows, and
+                    // the scanner never enumerates an excluded folder, so pruning it would cost its subtree.
                     // A held-back group is exempt too: its removals wait for the operator, pruning included.
                     var prunable = page
                         .Where(indexed =>
@@ -1582,8 +1603,8 @@ namespace DlnaServer.Host.Indexing
         /// source folder covers - and how big that group is.
         /// </summary>
         /// <remarks>
-        /// Rows, not cascade results: a gone file counts once in <see cref="Files"/>, a gone folder once
-        /// in <see cref="Directories"/>, and the files under a gone folder are found gone by the file
+        /// Rows, not cascade results: a gone file counts once in <see cref="FilesToDelete"/>, a gone folder once
+        /// in <see cref="DirectoriesToDelete"/>, and the files under a gone folder are found gone by the file
         /// walk on their own. The one exception is <see cref="CascadedRows"/>. Identifiers only, never
         /// paths: a whole 25,000-row library is about 400 KB of them.
         /// </remarks>
@@ -1604,9 +1625,9 @@ namespace DlnaServer.Host.Indexing
             /// </summary>
             public int IndexedRows { get; set; }
 
-            public List<Guid> Files { get; } = [];
+            public List<Guid> FilesToDelete { get; } = [];
 
-            public List<Guid> Directories { get; } = [];
+            public List<Guid> DirectoriesToDelete { get; } = [];
 
             /// <summary>
             /// File rows that are still on disc but go anyway, by cascade, with a folder that configuration
@@ -1616,7 +1637,7 @@ namespace DlnaServer.Host.Indexing
 
             public bool IsHeldBack { get; set; }
 
-            public int RowsToDelete => Files.Count + Directories.Count + CascadedRows;
+            public int RowsToDelete => FilesToDelete.Count + DirectoriesToDelete.Count + CascadedRows;
         }
     }
 }

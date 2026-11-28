@@ -126,8 +126,8 @@ namespace DlnaServer.Host.Indexing
                 + "{IndexedRows} indexed row(s) - {FilesToDelete} file(s) and {FoldersToDelete} folder(s) - which "
                 + "is more than a quarter and at least 200. That is what a failed mount looks like, so nothing "
                 + "under it was removed, pruned or unlinked. If those files really are gone, "
-                + "POST /manage/allowNextDeletions, or press Allow the next scan to remove them on Maintenance, and the "
-                + "next scan removes them once")]
+                + "POST /manage/allowNextDeletions, or press 'Allow the next scan to remove them' on the admin "
+                + "Maintenance page, and the next scan removes them once")]
         private partial void LogRemovalHeldBack(
             string sourceFolder,
             int rowsToDelete,
@@ -136,15 +136,19 @@ namespace DlnaServer.Host.Indexing
             int foldersToDelete);
 
         /// <summary>
-        /// Warning: the safety limit was deliberately bypassed, and a later reader of the log needs to see
-        /// that it was the override and not a defect that let these removals through.
+        /// Warning: the removal limit was deliberately bypassed, and a later reader of the log needs to see
+        /// that it was the override and not a defect that let these removals through. Logged before the
+        /// deletes, so it says what is let through, not what was removed - a halt can still stop them.
         /// </summary>
         [LoggerMessage(
             EventId = 17,
             Level = LogLevel.Warning,
-            Message = "Removals {Group} went past the safety limit because the one-time override was armed: "
-                + "{RowsToDelete} of {IndexedRows} indexed row(s)")]
-        private partial void LogRemovalOverridden(string group, int rowsToDelete, int indexedRows);
+            Message = "Removals {Group} are let past the removal limit by the one-time override: up to "
+                + "{RowsToDelete} of {IndexedRows} indexed row(s) are to be removed")]
+        private partial void LogRemovalOverridden(
+            string group,
+            int rowsToDelete,
+            int indexedRows);
 
         [LoggerMessage(
             EventId = 18,
@@ -176,8 +180,8 @@ namespace DlnaServer.Host.Indexing
                 + "more - {FilesToDelete} file(s) and {FoldersToDelete} folder(s) - which is more than a "
                 + "quarter and at least 200. Taking a source folder out of the configuration, or narrowing "
                 + "it, removes everything indexed under it; nothing was removed, pruned or unlinked. If that "
-                + "is what you meant, POST /manage/allowNextDeletions, or press Allow the next scan to remove them on "
-                + "Maintenance, and the next scan removes them once")]
+                + "is what you meant, POST /manage/allowNextDeletions, or press 'Allow the next scan to remove them' "
+                + "on the admin Maintenance page, and the next scan removes them once")]
         private partial void LogUncoveredRemovalHeldBack(
             int rowsToDelete,
             int indexedRows,

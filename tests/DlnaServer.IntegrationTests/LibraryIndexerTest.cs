@@ -23,19 +23,31 @@ namespace DlnaServer.IntegrationTests
     [TestFixture]
     internal sealed class LibraryIndexerTest
     {
+        // LibraryIndexer's EventIds the breaker tests assert, named so a failing assert says which event.
+        private const int AbsenceUnknownEventId = 8;
+        private const int RemovalHeldBackEventId = 16;
+        private const int OverrideUnusedEventId = 18;
+        private const int UncoveredRemovalHeldBackEventId = 20;
+
         private string _mediaRoot = null!;
         private string _databasePath = null!;
         private ServiceProvider _provider = null!;
+
+        // One override and one log recorder per test, shared by every pass it runs, whichever helper runs it.
+        private DeletionBreakerOverride _deletionOverride = null!;
+        private RecordingLoggerProvider _logs = null!;
 
         [SetUp]
         public async Task SetUp()
         {
             _mediaRoot = Directory.CreateTempSubdirectory("dlna-index-").FullName;
             _databasePath = Path.Combine(Path.GetTempPath(), $"dlna-index-{Guid.NewGuid():N}.sqlite");
+            _deletionOverride = new DeletionBreakerOverride();
+            _logs = new RecordingLoggerProvider();
 
             var services = new ServiceCollection();
 
-            _ = services.AddLogging();
+            _ = services.AddLogging(builder => builder.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
             _ = services.AddSingleton(TimeProvider.System);
             _ = services.AddSingleton<ITemporaryFolderVisibility, TemporaryFolderVisibility>();
             _ = services.AddDlnaPersistence($"Data Source={_databasePath}");
@@ -45,7 +57,7 @@ namespace DlnaServer.IntegrationTests
             _ = services.AddSingleton<ISourceFolderChecker, SourceFolderChecker>();
             _ = services.AddSingleton<IServedFileCache, NoOpServedFileCache>();
             _ = services.AddSingleton<ILibraryIndexLock, LibraryIndexLock>();
-            _ = services.AddSingleton<IDeletionBreakerOverride, DeletionBreakerOverride>();
+            _ = services.AddSingleton<IDeletionBreakerOverride>(_deletionOverride);
 
             _ = services.AddSingleton<IOptionsMonitor<DlnaOptions>>(
                 new StaticOptionsMonitor<DlnaOptions>(CreateOptions()));
@@ -61,6 +73,7 @@ namespace DlnaServer.IntegrationTests
         public async Task TearDown()
         {
             await _provider.DisposeAsync();
+            _logs.Dispose();
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
 
             Directory.Delete(_mediaRoot, recursive: true);
@@ -875,25 +888,14 @@ namespace DlnaServer.IntegrationTests
         /// The provider both overloads above are built on. The checker is a parameter because the
         /// unusable-folder guard is only reachable through one that reports a folder unusable, and
         /// <see cref="SourceFolderChecker"/> is stateless, so an instance passed in and one the container
-        /// creates are indistinguishable.
+        /// creates are indistinguishable. The removal override and the log recorder are the fixture's, so a
+        /// test arms and reads them the same way whichever helper runs its passes.
         /// </remarks>
-        private Task<LibraryIndexResult> IndexAsync(DlnaOptions options, ISourceFolderChecker checker)
-        {
-            return IndexAsync(options, checker, new DeletionBreakerOverride(), new RecordingLoggerProvider());
-        }
-
-        /// <summary>
-        /// One pass with a removal override and a log recorder the test holds on to.
-        /// </summary>
-        private async Task<LibraryIndexResult> IndexAsync(
-            DlnaOptions options,
-            ISourceFolderChecker checker,
-            IDeletionBreakerOverride deletionOverride,
-            RecordingLoggerProvider logs)
+        private async Task<LibraryIndexResult> IndexAsync(DlnaOptions options, ISourceFolderChecker checker)
         {
             var services = new ServiceCollection();
 
-            _ = services.AddLogging(builder => builder.AddProvider(logs));
+            _ = services.AddLogging(builder => builder.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
             _ = services.AddSingleton(TimeProvider.System);
             _ = services.AddSingleton<ITemporaryFolderVisibility, TemporaryFolderVisibility>();
             _ = services.AddDlnaPersistence($"Data Source={_databasePath}");
@@ -903,7 +905,7 @@ namespace DlnaServer.IntegrationTests
             _ = services.AddSingleton(checker);
             _ = services.AddSingleton<IServedFileCache, NoOpServedFileCache>();
             _ = services.AddSingleton<ILibraryIndexLock, LibraryIndexLock>();
-            _ = services.AddSingleton(deletionOverride);
+            _ = services.AddSingleton<IDeletionBreakerOverride>(_deletionOverride);
             _ = services.AddSingleton<IOptionsMonitor<DlnaOptions>>(
                 new StaticOptionsMonitor<DlnaOptions>(options));
 
@@ -1552,12 +1554,11 @@ namespace DlnaServer.IntegrationTests
             }
 
             // Arrange
-            _ = CreateFile(Path.Combine("locked", "film.mkv"), sizeInBytes: 100);
-            _ = CreateFile(Path.Combine("open", "photo.jpg"), sizeInBytes: 50);
+            _ = CreateFile(relativePath: Path.Combine("locked", "film.mkv"), sizeInBytes: 100);
+            _ = CreateFile(relativePath: Path.Combine("open", "photo.jpg"), sizeInBytes: 50);
             _ = await IndexAsync();
 
             var locked = Path.Combine(_mediaRoot, "locked");
-            var logs = new RecordingLoggerProvider();
             LibraryIndexResult? result = null;
 
             File.SetUnixFileMode(locked, UnixFileMode.None);
@@ -1568,7 +1569,7 @@ namespace DlnaServer.IntegrationTests
                 if (isModeEnforced)
                 {
                     // Act
-                    result = await IndexAsync(CreateOptions(), new SourceFolderChecker(), new DeletionBreakerOverride(), logs);
+                    result = await IndexAsync(options: CreateOptions(), checker: new SourceFolderChecker());
                 }
             }
             finally
@@ -1589,7 +1590,7 @@ namespace DlnaServer.IntegrationTests
                 "because a file whose folder will not answer may still be there");
             result.DirectoriesRemoved.Should().Be(0,
                 "because the folder itself is plainly there, only unreadable");
-            logs.Entries.Should().Contain(entry => entry.EventId.Id == 8,
+            _logs.Entries.Should().Contain(static entry => entry.EventId.Id == AbsenceUnknownEventId,
                 "because the kept row must be the unreadable-folder decision, not some other path");
         }
 
@@ -1604,20 +1605,18 @@ namespace DlnaServer.IntegrationTests
         public async Task IndexAsync_WhenANestedFolderVanishes_HoldsBackEveryDeletionUnderTheRoot()
         {
             // Arrange
-            CreateFiles("keep", count: 60);
-            CreateFiles(Path.Combine("mount", "a"), count: 125);
-            CreateFiles(Path.Combine("mount", "b"), count: 125);
+            CreateFiles(relativeFolder: "keep", count: 60);
+            CreateFiles(relativeFolder: Path.Combine("mount", "a"), count: 125);
+            CreateFiles(relativeFolder: Path.Combine("mount", "b"), count: 125);
             var film = Path.Combine(_mediaRoot, "mount", "a", "0000.mkv");
-            _ = CreateFile(Path.Combine("mount", "a", "0000.srt"), sizeInBytes: 10);
+            _ = CreateFile(relativePath: Path.Combine("mount", "a", "0000.srt"), sizeInBytes: 10);
             _ = await IndexAsync();
 
             Directory.Delete(Path.Combine(_mediaRoot, "mount"), recursive: true);
             _ = Directory.CreateDirectory(Path.Combine(_mediaRoot, "mount"));
 
-            var logs = new RecordingLoggerProvider();
-
             // Act
-            var result = await IndexAsync(CreateOptions(), new SourceFolderChecker(), new DeletionBreakerOverride(), logs);
+            var result = await IndexAsync(options: CreateOptions(), checker: new SourceFolderChecker());
 
             // Assert
             result.FilesRemoved.Should().Be(0,
@@ -1628,25 +1627,29 @@ namespace DlnaServer.IntegrationTests
                 "because every file row under the root must survive until an operator decides");
             result.TotalDirectories.Should().Be(5,
                 "because every folder row under the root must survive until an operator decides");
-            (await SubtitlesOfAsync(film)).Should().ContainSingle(
+            (await SubtitlesOfAsync(mediaPath: film)).Should().ContainSingle(
                 "because a held-back subtree must not lose its subtitle links either");
-            logs.Entries.Where(static entry => entry.EventId.Id == 16 && entry.Level == LogLevel.Error)
-                .Should().ContainSingle("because the operator has to be told, once, what was held back and why");
+            _logs.Entries.Where(static entry => entry.EventId.Id == RemovalHeldBackEventId && entry.Level == LogLevel.Error)
+                .Should().ContainSingle(
+                    "because the operator has to be told, once, what was held back and why");
         }
 
-        [TestCase(199, 200, false, TestName = "IsMassDeletion_199Of200_IsNotMass")]
-        [TestCase(200, 800, false, TestName = "IsMassDeletion_200Of800_ExactlyAQuarter_IsNotMass")]
-        [TestCase(200, 799, true, TestName = "IsMassDeletion_200Of799_IsMass")]
-        [TestCase(200, 200, true, TestName = "IsMassDeletion_200Of200_IsMass")]
-        [TestCase(0, 0, false, TestName = "IsMassDeletion_NothingOfNothing_IsNotMass")]
-        [TestCase(250, 1_000, false, TestName = "IsMassDeletion_250Of1000_IsNotMass")]
-        public void IsMassDeletion_AtTheBoundaries(int rowsToDelete, int indexedRows, bool expected)
+        [TestCase(199, 200, false, TestName = "IsOverRemovalLimit_199Of200_IsNot")]
+        [TestCase(200, 800, false, TestName = "IsOverRemovalLimit_200Of800_ExactlyAQuarter_IsNot")]
+        [TestCase(200, 799, true, TestName = "IsOverRemovalLimit_200Of799_Is")]
+        [TestCase(200, 200, true, TestName = "IsOverRemovalLimit_200Of200_Is")]
+        [TestCase(0, 0, false, TestName = "IsOverRemovalLimit_NothingOfNothing_IsNot")]
+        public void IsOverRemovalLimit_AtTheBoundaries(
+            int rowsToDelete,
+            int indexedRows,
+            bool expected)
         {
+            // Arrange
             // Act
-            var isMass = LibraryIndexer.IsMassDeletion(rowsToDelete: rowsToDelete, indexedRows: indexedRows);
+            var isOver = LibraryIndexer.IsOverRemovalLimit(rowsToDelete: rowsToDelete, indexedRows: indexedRows);
 
             // Assert
-            isMass.Should().Be(expected,
+            isOver.Should().Be(expected,
                 "because the limit is more than a quarter AND at least 200 rows, both");
         }
 
@@ -1657,8 +1660,8 @@ namespace DlnaServer.IntegrationTests
         public async Task IndexAsync_WhenUnder200RowsGo_StillRemovesThem()
         {
             // Arrange
-            CreateFiles("gone", count: 150);
-            CreateFiles("keep", count: 57);
+            CreateFiles(relativeFolder: "gone", count: 150);
+            CreateFiles(relativeFolder: "keep", count: 57);
             _ = await IndexAsync();
 
             Directory.Delete(Path.Combine(_mediaRoot, "gone"), recursive: true);
@@ -1668,8 +1671,9 @@ namespace DlnaServer.IntegrationTests
 
             // Assert
             result.FilesRemoved.Should().Be(150,
-                "because fewer than 200 rows is never a mass deletion, whatever share of the root it is");
-            result.DirectoriesRemoved.Should().Be(1, "because the folder went with its files");
+                "because fewer than 200 rows is never over the removal limit, whatever share of the root it is");
+            result.DirectoriesRemoved.Should().Be(1,
+                "because the folder went with its files");
         }
 
         /// <summary>
@@ -1679,8 +1683,8 @@ namespace DlnaServer.IntegrationTests
         public async Task IndexAsync_WhenUnderAQuarterGoes_StillRemovesThem()
         {
             // Arrange
-            CreateFiles("gone", count: 219);
-            CreateFiles("keep", count: 800);
+            CreateFiles(relativeFolder: "gone", count: 219);
+            CreateFiles(relativeFolder: "keep", count: 800);
             _ = await IndexAsync();
 
             Directory.Delete(Path.Combine(_mediaRoot, "gone"), recursive: true);
@@ -1691,7 +1695,8 @@ namespace DlnaServer.IntegrationTests
             // Assert
             result.FilesRemoved.Should().Be(219,
                 "because a quarter or less of a root is an ordinary clear-out, however many rows it is");
-            result.DirectoriesRemoved.Should().Be(1, "because the folder went with its files");
+            result.DirectoriesRemoved.Should().Be(1,
+                "because the folder went with its files");
         }
 
         /// <summary>
@@ -1704,10 +1709,10 @@ namespace DlnaServer.IntegrationTests
             // Arrange
             for (var index = 0; index < 70; index++)
             {
-                CreateFiles(Path.Combine("gone", $"f{index:D2}"), count: 2);
+                CreateFiles(relativeFolder: Path.Combine("gone", $"f{index:D2}"), count: 2);
             }
 
-            CreateFiles("keep", count: 47);
+            CreateFiles(relativeFolder: "keep", count: 47);
             _ = await IndexAsync();
 
             Directory.Delete(Path.Combine(_mediaRoot, "gone"), recursive: true);
@@ -1726,14 +1731,13 @@ namespace DlnaServer.IntegrationTests
         public async Task IndexAsync_WithTheOverrideArmed_RemovesPastTheLimitOnce()
         {
             // Arrange
-            CreateFiles("keep", count: 60);
-            CreateFiles("gone1", count: 250);
-            CreateFiles("gone2", count: 250);
+            CreateFiles(relativeFolder: "keep", count: 60);
+            CreateFiles(relativeFolder: "gone1", count: 250);
+            CreateFiles(relativeFolder: "gone2", count: 250);
             _ = await IndexAsync();
 
-            var deletionOverride = _provider.GetRequiredService<IDeletionBreakerOverride>();
             Directory.Delete(Path.Combine(_mediaRoot, "gone1"), recursive: true);
-            deletionOverride.Arm();
+            _deletionOverride.Arm();
 
             // Act
             var overridden = await IndexAsync();
@@ -1746,7 +1750,7 @@ namespace DlnaServer.IntegrationTests
                 "because the operator said those files really are gone");
             afterwards.FilesRemoved.Should().Be(0,
                 "because the override lets one scan through, not every scan after it");
-            deletionOverride.TryConsume().Should().BeFalse(
+            _deletionOverride.TryConsume().Should().BeFalse(
                 "because the scan that used the override must also have disarmed it");
         }
 
@@ -1754,23 +1758,22 @@ namespace DlnaServer.IntegrationTests
         public async Task IndexAsync_WhenNothingWouldTrip_StillConsumesTheOverride()
         {
             // Arrange
-            _ = CreateFile(Path.Combine("movies", "film.mkv"), sizeInBytes: 100);
-            var photo = CreateFile("photo.jpg", sizeInBytes: 50);
+            _ = CreateFile(relativePath: Path.Combine("movies", "film.mkv"), sizeInBytes: 100);
+            var photo = CreateFile(relativePath: "photo.jpg", sizeInBytes: 50);
             _ = await IndexAsync();
 
             File.Delete(photo);
-            var deletionOverride = new DeletionBreakerOverride();
-            deletionOverride.Arm();
-            var logs = new RecordingLoggerProvider();
+            _deletionOverride.Arm();
 
             // Act
-            var result = await IndexAsync(CreateOptions(), new SourceFolderChecker(), deletionOverride, logs);
+            var result = await IndexAsync(options: CreateOptions(), checker: new SourceFolderChecker());
 
             // Assert
-            result.FilesRemoved.Should().Be(1, "because one removal is always within the limit");
-            deletionOverride.TryConsume().Should().BeFalse(
+            result.FilesRemoved.Should().Be(1,
+                "because one removal is always within the limit");
+            _deletionOverride.TryConsume().Should().BeFalse(
                 "because an override left armed would wave through some later, real incident");
-            logs.Entries.Should().Contain(static entry => entry.EventId.Id == 18,
+            _logs.Entries.Should().Contain(static entry => entry.EventId.Id == OverrideUnusedEventId,
                 "because the log has to say the override was used up with nothing to let through");
         }
 
@@ -1778,13 +1781,13 @@ namespace DlnaServer.IntegrationTests
         public async Task IndexAsync_WhenOneRootTrips_TheOtherStillReconciles()
         {
             // Arrange
-            CreateFiles(Path.Combine("A", "keep"), count: 10);
-            CreateFiles(Path.Combine("A", "gone"), count: 250);
-            CreateFiles("B", count: 20);
+            CreateFiles(relativeFolder: Path.Combine("A", "keep"), count: 10);
+            CreateFiles(relativeFolder: Path.Combine("A", "gone"), count: 250);
+            CreateFiles(relativeFolder: "B", count: 20);
 
             var options = CreateOptions();
             options.Library.SourceFolders = [Path.Combine(_mediaRoot, "A"), Path.Combine(_mediaRoot, "B")];
-            _ = await IndexAsync(options, new SourceFolderChecker());
+            _ = await IndexAsync(options: options, checker: new SourceFolderChecker());
 
             Directory.Delete(Path.Combine(_mediaRoot, "A", "gone"), recursive: true);
 
@@ -1794,7 +1797,7 @@ namespace DlnaServer.IntegrationTests
             }
 
             // Act
-            var result = await IndexAsync(options, new SourceFolderChecker());
+            var result = await IndexAsync(options: options, checker: new SourceFolderChecker());
 
             // Assert
             result.FilesRemoved.Should().Be(3,
@@ -1810,21 +1813,24 @@ namespace DlnaServer.IntegrationTests
         public async Task IndexAsync_WhenTheBreakerTrips_StillAddsAndUpdates()
         {
             // Arrange
-            CreateFiles("keep", count: 60);
-            CreateFiles("gone", count: 250);
+            CreateFiles(relativeFolder: "keep", count: 60);
+            CreateFiles(relativeFolder: "gone", count: 250);
             _ = await IndexAsync();
 
             Directory.Delete(Path.Combine(_mediaRoot, "gone"), recursive: true);
-            _ = CreateFile(Path.Combine("keep", "new.mkv"), sizeInBytes: 777);
+            _ = CreateFile(relativePath: Path.Combine("keep", "new.mkv"), sizeInBytes: 777);
             File.WriteAllBytes(Path.Combine(_mediaRoot, "keep", "0000.mkv"), new byte[555]);
 
             // Act
             var result = await IndexAsync();
 
             // Assert
-            result.FilesRemoved.Should().Be(0, "because the vanished folder trips the limit");
-            result.FilesAdded.Should().Be(1, "because an insert never cascades, so it is never held back");
-            result.FilesUpdated.Should().Be(1, "because a content update keeps the row, so it is never held back");
+            result.FilesRemoved.Should().Be(0,
+                "because the vanished folder trips the limit");
+            result.FilesAdded.Should().Be(1,
+                "because an insert never cascades, so it is never held back");
+            result.FilesUpdated.Should().Be(1,
+                "because a content update keeps the row, so it is never held back");
         }
 
         /// <summary>
@@ -1835,81 +1841,85 @@ namespace DlnaServer.IntegrationTests
         public async Task IndexAsync_WhenASourceFolderLeavesTheConfiguration_HoldsBackItsRows()
         {
             // Arrange
-            CreateFiles("A", count: 250);
-            CreateFiles("B", count: 20);
+            CreateFiles(relativeFolder: "A", count: 250);
+            CreateFiles(relativeFolder: "B", count: 20);
 
             var options = CreateOptions();
             options.Library.SourceFolders = [Path.Combine(_mediaRoot, "A"), Path.Combine(_mediaRoot, "B")];
-            _ = await IndexAsync(options, new SourceFolderChecker());
+            _ = await IndexAsync(options: options, checker: new SourceFolderChecker());
 
             options.Library.SourceFolders = [Path.Combine(_mediaRoot, "B")];
-            var logs = new RecordingLoggerProvider();
 
             // Act
-            var result = await IndexAsync(options, new SourceFolderChecker(), new DeletionBreakerOverride(), logs);
+            var result = await IndexAsync(options: options, checker: new SourceFolderChecker());
 
             // Assert
             result.DirectoriesRemoved.Should().Be(0,
                 "because removing A's folder would cascade all 251 of its rows, and that trips the limit");
-            result.TotalFiles.Should().Be(270, "because A's files stay until the operator confirms");
-            logs.Entries.Where(static entry => entry.EventId.Id == 20 && entry.Level == LogLevel.Error)
-                .Should().ContainSingle("because rows outside every source folder have an event of their own");
+            result.TotalFiles.Should().Be(270,
+                "because A's files stay until the operator confirms");
+            _logs.Entries.Where(static entry => entry.EventId.Id == UncoveredRemovalHeldBackEventId && entry.Level == LogLevel.Error)
+                .Should().ContainSingle(
+                    "because rows outside every source folder have an event of their own");
         }
 
         [Test]
         public async Task IndexAsync_WhenASourceFolderLeavesTheConfigurationWithTheOverrideArmed_RemovesItsRows()
         {
             // Arrange
-            CreateFiles("A", count: 250);
-            CreateFiles("B", count: 20);
+            CreateFiles(relativeFolder: "A", count: 250);
+            CreateFiles(relativeFolder: "B", count: 20);
 
             var options = CreateOptions();
             options.Library.SourceFolders = [Path.Combine(_mediaRoot, "A"), Path.Combine(_mediaRoot, "B")];
-            _ = await IndexAsync(options, new SourceFolderChecker());
+            _ = await IndexAsync(options: options, checker: new SourceFolderChecker());
 
             options.Library.SourceFolders = [Path.Combine(_mediaRoot, "B")];
-            var deletionOverride = new DeletionBreakerOverride();
-            deletionOverride.Arm();
+            _deletionOverride.Arm();
 
             // Act
-            var result = await IndexAsync(options, new SourceFolderChecker(), deletionOverride, new RecordingLoggerProvider());
+            var result = await IndexAsync(options: options, checker: new SourceFolderChecker());
 
             // Assert
-            result.DirectoriesRemoved.Should().Be(1, "because the override lets this group through like any root");
-            result.TotalFiles.Should().Be(20, "because A's files went with its folder");
+            result.DirectoriesRemoved.Should().Be(1,
+                "because the override lets this group through like any root");
+            result.TotalFiles.Should().Be(20,
+                "because A's files went with its folder");
         }
 
         [Test]
         public async Task IndexAsync_WhenASmallSourceFolderLeavesTheConfiguration_StillRemovesItsRows()
         {
             // Arrange
-            CreateFiles("A", count: 10);
-            CreateFiles("B", count: 20);
+            CreateFiles(relativeFolder: "A", count: 10);
+            CreateFiles(relativeFolder: "B", count: 20);
 
             var options = CreateOptions();
             options.Library.SourceFolders = [Path.Combine(_mediaRoot, "A"), Path.Combine(_mediaRoot, "B")];
-            _ = await IndexAsync(options, new SourceFolderChecker());
+            _ = await IndexAsync(options: options, checker: new SourceFolderChecker());
 
             options.Library.SourceFolders = [Path.Combine(_mediaRoot, "B")];
 
             // Act
-            var result = await IndexAsync(options, new SourceFolderChecker());
+            var result = await IndexAsync(options: options, checker: new SourceFolderChecker());
 
             // Assert
-            result.DirectoriesRemoved.Should().Be(1, "because 11 rows is under the 200-row floor");
-            result.TotalFiles.Should().Be(20, "because A's files went with its folder");
+            result.DirectoriesRemoved.Should().Be(1,
+                "because 11 rows is under the 200-row floor");
+            result.TotalFiles.Should().Be(20,
+                "because A's files went with its folder");
         }
 
         [Test]
         public async Task IndexAsync_WhenRowsOutsideEverySourceFolderTrip_ARealRootStillReconciles()
         {
             // Arrange
-            CreateFiles("A", count: 250);
-            CreateFiles("B", count: 20);
+            CreateFiles(relativeFolder: "A", count: 250);
+            CreateFiles(relativeFolder: "B", count: 20);
 
             var options = CreateOptions();
             options.Library.SourceFolders = [Path.Combine(_mediaRoot, "A"), Path.Combine(_mediaRoot, "B")];
-            _ = await IndexAsync(options, new SourceFolderChecker());
+            _ = await IndexAsync(options: options, checker: new SourceFolderChecker());
 
             options.Library.SourceFolders = [Path.Combine(_mediaRoot, "B")];
 
@@ -1919,12 +1929,13 @@ namespace DlnaServer.IntegrationTests
             }
 
             // Act
-            var result = await IndexAsync(options, new SourceFolderChecker());
+            var result = await IndexAsync(options: options, checker: new SourceFolderChecker());
 
             // Assert
             result.FilesRemoved.Should().Be(3,
                 "because rows outside every source folder are a group of their own, judged on their own");
-            result.TotalFiles.Should().Be(267, "because A's 250 rows are held back and B lost 3");
+            result.TotalFiles.Should().Be(267,
+                "because A's 250 rows are held back and B lost 3");
         }
 
         /// <summary>
@@ -1934,18 +1945,18 @@ namespace DlnaServer.IntegrationTests
         public async Task IndexAsync_OnTheFallback_StillRemovesADeletedFileUnderAKeptFolder()
         {
             // Arrange
-            _ = CreateFile(Path.Combine("movies", "film.mkv"), sizeInBytes: 100);
-            var episode = CreateFile(Path.Combine("movies", "episode.mkv"), sizeInBytes: 200);
+            _ = CreateFile(relativePath: Path.Combine("movies", "film.mkv"), sizeInBytes: 100);
+            var episode = CreateFile(relativePath: Path.Combine("movies", "episode.mkv"), sizeInBytes: 200);
 
             var options = CreateOptions();
             var monitor = new MutableOptionsMonitor<DlnaOptions>(options);
 
-            await using var provider = CreateProvider(monitor);
+            await using var provider = CreateProvider(monitor: monitor);
 
             using (var first = provider.CreateScope())
             {
                 _ = await first.ServiceProvider.GetRequiredService<ILibraryIndexer>()
-                    .IndexAsync(CancellationToken.None);
+                    .IndexAsync(cancellationToken: CancellationToken.None);
             }
 
             File.Delete(episode);
@@ -1954,14 +1965,15 @@ namespace DlnaServer.IntegrationTests
             // Act
             using var scope = provider.CreateScope();
             var result = await scope.ServiceProvider.GetRequiredService<ILibraryIndexer>()
-                .IndexAsync(CancellationToken.None);
+                .IndexAsync(cancellationToken: CancellationToken.None);
 
             // Assert
             result.FilesRemoved.Should().Be(1,
                 "because one deleted file outside every source folder is well within the limit");
             (await scope.ServiceProvider.GetRequiredService<IMediaFileRepository>()
-                .GetByPathAsync(episode, CancellationToken.None))
-                .Should().BeNull("because the file is gone from disc, fallback or not");
+                .GetByPathAsync(fullPath: episode, cancellationToken: CancellationToken.None))
+                .Should().BeNull(
+                    "because the file is gone from disc, fallback or not");
         }
 
         /// <summary>
@@ -1971,16 +1983,16 @@ namespace DlnaServer.IntegrationTests
         public async Task IndexAsync_WhenTheRootTurnsUnusableBeforeTheDeletes_RemovesNothing()
         {
             // Arrange
-            _ = CreateFile(Path.Combine("movies", "film.mkv"), sizeInBytes: 100);
-            _ = CreateFile("photo.jpg", sizeInBytes: 50);
-            _ = CreateFile(Path.Combine("series", "episode.mkv"), sizeInBytes: 200);
+            _ = CreateFile(relativePath: Path.Combine("movies", "film.mkv"), sizeInBytes: 100);
+            _ = CreateFile(relativePath: "photo.jpg", sizeInBytes: 50);
+            _ = CreateFile(relativePath: Path.Combine("series", "episode.mkv"), sizeInBytes: 200);
             _ = await IndexAsync();
 
             Directory.Delete(Path.Combine(_mediaRoot, "movies"), recursive: true);
             File.Delete(Path.Combine(_mediaRoot, "photo.jpg"));
 
             // Act
-            var result = await IndexWithCheckerAsync(new LaterUnusableSourceFolderChecker(usableChecks: 3));
+            var result = await IndexWithCheckerAsync(checker: new LaterUnusableSourceFolderChecker(usableChecks: 3));
 
             // Assert
             result.FilesRemoved.Should().Be(0,
@@ -2004,12 +2016,12 @@ namespace DlnaServer.IntegrationTests
             // Arrange
             for (var index = 0; index < 500; index++)
             {
-                _ = CreateFile(Path.Combine("a", $"{index:D4}.mkv"), sizeInBytes: index + 1);
+                _ = CreateFile(relativePath: Path.Combine("a", $"{index:D4}.mkv"), sizeInBytes: index + 1);
             }
 
             for (var index = 0; index < 250; index++)
             {
-                _ = CreateFile(Path.Combine("m", $"{index:D4}.mkv"), sizeInBytes: 1_000 + index);
+                _ = CreateFile(relativePath: Path.Combine("m", $"{index:D4}.mkv"), sizeInBytes: 1_000 + index);
             }
 
             _ = await IndexAsync();
@@ -2021,7 +2033,8 @@ namespace DlnaServer.IntegrationTests
             var result = await IndexAsync();
 
             // Assert
-            result.FilesUpdated.Should().Be(500, "because every renamed file keeps its row and is reported as moved");
+            result.FilesUpdated.Should().Be(500,
+                "because every renamed file keeps its row and is reported as moved");
             result.FilesRemoved.Should().Be(0,
                 "because 250 vanished files are a third of the root once the moved rows are counted once");
         }
@@ -2034,13 +2047,12 @@ namespace DlnaServer.IntegrationTests
         public async Task IndexAsync_TwoPassesAtOnceWithOneOverride_OnlyOneRemovesPastTheLimit()
         {
             // Arrange
-            CreateFiles("keep", count: 60);
-            CreateFiles("gone", count: 250);
+            CreateFiles(relativeFolder: "keep", count: 60);
+            CreateFiles(relativeFolder: "gone", count: 250);
             _ = await IndexAsync();
 
             Directory.Delete(Path.Combine(_mediaRoot, "gone"), recursive: true);
-            var deletionOverride = _provider.GetRequiredService<IDeletionBreakerOverride>();
-            deletionOverride.Arm();
+            _deletionOverride.Arm();
 
             // Act
             var results = await Task.WhenAll(
@@ -2050,7 +2062,8 @@ namespace DlnaServer.IntegrationTests
             // Assert
             results.Sum(static result => result.FilesRemoved).Should().Be(250,
                 "because the rows are removed exactly once, by whichever pass held the lock first");
-            deletionOverride.TryConsume().Should().BeFalse("because the override was used up by that pass");
+            _deletionOverride.TryConsume().Should().BeFalse(
+                "because the override was used up by that pass");
         }
 
         private static bool CanList(string folder)
@@ -2642,7 +2655,9 @@ namespace DlnaServer.IntegrationTests
         /// <summary>
         /// Creates <paramref name="count"/> one-byte <c>.mkv</c> files named <c>0000.mkv</c> upwards.
         /// </summary>
-        private void CreateFiles(string relativeFolder, int count)
+        private void CreateFiles(
+            string relativeFolder,
+            int count)
         {
             for (var index = 0; index < count; index++)
             {

@@ -1,7 +1,7 @@
 namespace DlnaServer.Core.Hosting
 {
     /// <summary>
-    /// Lets the next library scan remove past the mass-removal limit, once.
+    /// Lets the next library scan remove past the removal limit, once.
     /// </summary>
     /// <remarks>
     /// Reconciliation holds back a scan's removals under a source folder when they would take more than a

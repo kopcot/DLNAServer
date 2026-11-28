@@ -652,7 +652,7 @@ namespace DlnaServer.Host.Controllers
         }
 
         /// <summary>
-        /// Lets the next scan remove past the mass-removal limit, once, and starts that scan.
+        /// Lets the next scan remove past the removal limit, once, and starts that scan.
         /// </summary>
         /// <remarks>
         /// The scan is requested as well because periodic rescans ship off: without one, the armed

@@ -62,12 +62,12 @@ namespace DlnaServer.Host.Controllers
 
         /// <summary>
         /// Warning, like every other state change here: the requester's address is the only record of who
-        /// let the next scan remove past the safety limit.
+        /// let the next scan remove past the removal limit.
         /// </summary>
         [LoggerMessage(
             EventId = 9,
             Level = LogLevel.Warning,
-            Message = "Removal override armed by {RemoteAddress}: the next scan may remove past the safety "
+            Message = "Removal override armed by {RemoteAddress}: the next scan may remove past the removal "
                 + "limit once. Scan requested")]
         private partial void LogDeletionOverrideArmed(string? remoteAddress);
     }

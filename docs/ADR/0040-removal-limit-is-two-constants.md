@@ -1,4 +1,4 @@
-# 0040. The mass-removal limit is two constants, and covers rows outside every source folder
+# 0040. The removal limit is two constants, and covers rows outside every source folder
 
 - **Status:** Accepted
 - **Date:** 2026-11-28
@@ -13,7 +13,7 @@ Reconciliation deletes every indexed row whose file or folder is definitely gone
 
 **When one pass would remove more than 25 % of a group's indexed rows AND at least 200 of them, it removes nothing in that group and logs an Error.** A group is one configured source folder, with everything beneath it; files and folders count together, as rows, not as cascade results.
 
-- **The two numbers are `const`s in `LibraryIndexer` (`MassDeletionMinimumRows`, `MassDeletionMaximumPercent`), not settings.** A setting nobody tunes is configuration surface to validate, document and show on the Settings page for no gain; a deployment that ever needs another value is a code change.
+- **The two numbers are `const`s in `LibraryIndexer` (`RemovalLimitMinimumRows`, `RemovalLimitMaximumPercent`), not settings.** A setting nobody tunes is configuration surface to validate, document and show on the Settings page for no gain; a deployment that ever needs another value is a code change.
 - **Rows that no configured source folder covers are one more group, under the same rule.** The maintainer chose this over exempting them ("Breaker covers them"). Taking a source folder out of the configuration, or narrowing one, removes every row indexed under it, so that group's share is often 100 % and it trips whenever it holds 200 rows or more. That is intended: the operator confirms with the override.
 - **A one-time override, `POST /manage/allowNextDeletions`, lets the next pass through**, for every group, and starts that pass. It lives in memory (`IDeletionBreakerOverride` in `Core.Hosting`), a restart disarms it, and the next pass that reaches the check consumes it whether or not anything would have tripped.
 

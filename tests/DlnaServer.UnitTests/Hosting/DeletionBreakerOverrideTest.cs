@@ -3,7 +3,7 @@ using DlnaServer.Core.Hosting;
 namespace DlnaServer.UnitTests.Hosting
 {
     /// <summary>
-    /// Covers the one-time override that lets a scan remove past the mass-removal limit.
+    /// Covers the one-time override that lets a scan remove past the removal limit.
     /// </summary>
     /// <remarks>
     /// The limit is only as safe as this is one-shot: an override that answered true twice would wave
@@ -22,7 +22,8 @@ namespace DlnaServer.UnitTests.Hosting
             var consumed = deletionOverride.TryConsume();
 
             // Assert
-            consumed.Should().BeFalse("because nobody asked for the limit to be lifted");
+            consumed.Should().BeFalse(
+                "because nobody asked for the limit to be lifted");
         }
 
         [Test]
@@ -37,8 +38,10 @@ namespace DlnaServer.UnitTests.Hosting
             var second = deletionOverride.TryConsume();
 
             // Assert
-            first.Should().BeTrue("because the override was armed");
-            second.Should().BeFalse("because the first scan used it up");
+            first.Should().BeTrue(
+                "because the override was armed");
+            second.Should().BeFalse(
+                "because the first scan used it up");
         }
 
         [Test]
@@ -52,7 +55,8 @@ namespace DlnaServer.UnitTests.Hosting
             deletionOverride.Arm();
 
             // Assert
-            deletionOverride.TryConsume().Should().BeTrue("because the override was armed");
+            deletionOverride.TryConsume().Should().BeTrue(
+                "because the override was armed");
             deletionOverride.TryConsume().Should().BeFalse(
                 "because arming twice is still one override, not two");
         }
