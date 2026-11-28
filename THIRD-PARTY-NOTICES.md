@@ -12,8 +12,8 @@ these packages and, for SkiaSharp and SQLite, their native libraries.
 | Package | Version | Licence |
 | --- | --- | --- |
 | CommunityToolkit.HighPerformance | 8.4.2 | MIT |
-| Microsoft.EntityFrameworkCore.Design | 9.0.22 | MIT |
-| Microsoft.EntityFrameworkCore.Sqlite | 9.0.22 | MIT |
+| Microsoft.EntityFrameworkCore.Design | 9.0.23 | MIT |
+| Microsoft.EntityFrameworkCore.Sqlite | 9.0.23 | MIT |
 | Microsoft.Extensions.Caching.Memory | 10.0.14 | MIT |
 | Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.14 | MIT |
 | Microsoft.Extensions.Logging.Abstractions | 10.0.14 | MIT |
@@ -35,13 +35,13 @@ Not part of any deployment. Listed for completeness.
 | Package | Version | Licence |
 | --- | --- | --- |
 | FluentAssertions | 8.11.0 | Licence file in the package - see below |
-| Microsoft.NET.Test.Sdk | 18.11.0 | MIT |
+| Microsoft.NET.Test.Sdk | 18.12.0 | MIT |
 | NetArchTest.Rules | 1.3.2 | Not declared in the package - no licence element, URL or file |
 | NUnit | 5.0.0 | MIT |
 | NUnit.Analyzers | 4.15.0 | MIT |
 | NUnit3TestAdapter | 6.3.1 | MIT |
 | Selenium.WebDriver | 4.52.0 | Apache-2.0 |
-| coverlet.collector | 10.1.0 | MIT |
+| coverlet.collector | 10.1.1 | MIT |
 
 `Directory.Packages.props` also pins `Microsoft.AspNetCore.Mvc.Testing` 8.0.11, but no project references
 it and no lock file resolves it, so nothing here uses it and it is not listed.
