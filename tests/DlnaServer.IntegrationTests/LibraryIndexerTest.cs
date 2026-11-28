@@ -30,8 +30,10 @@ namespace DlnaServer.IntegrationTests
         private const int RemovalWithinLimitEventId = 19;
         private const int UncoveredRemovalHeldBackEventId = 20;
         private const int OverrideSpentUnusedEventId = 22;
-        private const int SourceRootHiddenEventId = 23;
         private const int OverrideCutShortEventId = 24;
+
+        // MediaDirectoryRepository's: a source-folder listing left out a folder no longer configured.
+        private const int UnconfiguredSourceRootsSkippedEventId = 1;
 
         private string _mediaRoot = null!;
         private string _databasePath = null!;
@@ -2136,35 +2138,42 @@ namespace DlnaServer.IntegrationTests
 
         /// <summary>
         /// A source folder taken out of the settings stays indexed while its removal is held back, but it
-        /// is no longer listed as a source folder - and comes back when it is configured again.
+        /// leaves the source-folder listing as soon as the settings change - before any scan, and while
+        /// every scan is stopped early - and comes back as soon as it is configured again.
         /// </summary>
         [Test]
-        public async Task IndexAsync_WhenASourceFolderLeavesTheConfigurationAndIsHeldBack_HidesItFromTheSourceFolders()
+        public async Task IndexAsync_WhenASourceFolderLeavesTheConfigurationAndIsHeldBack_IsNotListedAsASourceFolder()
         {
             // Arrange
             CreateFiles(relativeFolder: "A", count: 250);
             CreateFiles(relativeFolder: "B", count: 20);
 
             var folderA = Path.Combine(_mediaRoot, "A");
+            var folderB = Path.Combine(_mediaRoot, "B");
             var options = CreateOptions();
-            options.Library.SourceFolders = [folderA, Path.Combine(_mediaRoot, "B")];
-            _ = await IndexAsync(options: options, checker: new SourceFolderChecker());
+            options.Library.SourceFolders = [folderA, folderB];
 
-            var rootA = await Directories().GetByPathAsync(fullPath: folderA, cancellationToken: CancellationToken.None);
-            options.Library.SourceFolders = [Path.Combine(_mediaRoot, "B")];
+            await using var provider = CreateProvider(new MutableOptionsMonitor<DlnaOptions>(options));
+            _ = await IndexInScopeAsync(provider);
+
+            var rootA = await DirectoriesIn(provider).GetByPathAsync(fullPath: folderA, cancellationToken: CancellationToken.None);
 
             // Act
-            var heldBack = await IndexAsync(options: options, checker: new SourceFolderChecker());
-            var listedWhileHeldBack = await Directories().GetSourceRootsAsync(cancellationToken: CancellationToken.None);
-            var lookedUpWhileHeldBack = await Directories().GetByPublicIdAsync(
+            options.Library.SourceFolders = [folderB];
+            var listedBeforeAnyScan = await DirectoriesIn(provider).GetSourceRootsAsync(cancellationToken: CancellationToken.None);
+
+            var heldBack = await IndexInScopeAsync(provider);
+            var listedWhileHeldBack = await DirectoriesIn(provider).GetSourceRootsAsync(cancellationToken: CancellationToken.None);
+            var lookedUpWhileHeldBack = await DirectoriesIn(provider).GetByPublicIdAsync(
                 publicId: rootA!.PublicId,
                 cancellationToken: CancellationToken.None);
 
-            options.Library.SourceFolders = [folderA, Path.Combine(_mediaRoot, "B")];
-            _ = await IndexAsync(options: options, checker: new SourceFolderChecker());
-            var listedAgain = await Directories().GetSourceRootsAsync(cancellationToken: CancellationToken.None);
+            options.Library.SourceFolders = [folderA, folderB];
+            var listedAgain = await DirectoriesIn(provider).GetSourceRootsAsync(cancellationToken: CancellationToken.None);
 
             // Assert
+            listedBeforeAnyScan.Select(static root => root.Name).Should().Equal(["B"],
+                "because the listing reads the settings, not a flag only a scan reaching the removal check could clear");
             heldBack.TotalFiles.Should().Be(270,
                 "because A's rows are held back, not removed");
             listedWhileHeldBack.Select(static root => root.Name).Should().Equal(["B"],
@@ -2172,9 +2181,71 @@ namespace DlnaServer.IntegrationTests
             lookedUpWhileHeldBack.Should().NotBeNull(
                 "because lookup by identifier is not a listing, so a renderer mid-stream is not cut off");
             listedAgain.Select(static root => root.Name).Should().Equal(["A", "B"],
-                "because configuring the folder again makes it a source folder again");
-            _logs.Entries.Should().Contain(static entry => entry.EventId.Id == SourceRootHiddenEventId,
+                "because configuring the folder again lists it again, with no scan needed");
+            _logs.Entries.Should().Contain(
+                static entry => entry.EventId.Id == UnconfiguredSourceRootsSkippedEventId
+                    && entry.Category.EndsWith(".MediaDirectoryRepository", StringComparison.Ordinal),
                 "because the log has to say why the folder disappeared from the listings");
+        }
+
+        /// <summary>
+        /// The listing resolves a configured folder on its own, apart from the indexer, so the two have to
+        /// agree on every spelling an operator may write - a trailing separator, and on Windows forward slashes.
+        /// </summary>
+        [Test]
+        public async Task IndexAsync_WithASourceFolderWrittenUnusually_ListsTheRootItStored()
+        {
+            // Arrange
+            _ = CreateFile(Path.Combine("movies", "film.mkv"), sizeInBytes: 100);
+
+            var spelled = _mediaRoot + Path.DirectorySeparatorChar;
+
+            if (OperatingSystem.IsWindows())
+            {
+                spelled = spelled.Replace('\\', '/');
+            }
+
+            var options = CreateOptions();
+            options.Library.SourceFolders = [spelled];
+
+            await using var provider = CreateProvider(new MutableOptionsMonitor<DlnaOptions>(options));
+
+            // Act
+            _ = await IndexInScopeAsync(provider);
+            var listed = await DirectoriesIn(provider).GetSourceRootsAsync(cancellationToken: CancellationToken.None);
+
+            // Assert
+            listed.Select(static root => root.FullPath).Should().Equal([_mediaRoot],
+                "because the listing must resolve the configured spelling to the very path the indexer stored");
+        }
+
+        /// <summary>
+        /// The same listing on the application-folder fallback: the folders kept from before it are no
+        /// longer configured, so they are not offered either - their rows stay, as the fallback rule says.
+        /// </summary>
+        [Test]
+        public async Task IndexAsync_OnTheFallback_DoesNotListTheSourceFolderItKept()
+        {
+            // Arrange
+            _ = CreateFile(Path.Combine("movies", "film.mkv"), sizeInBytes: 100);
+
+            var options = CreateOptions();
+
+            await using var provider = CreateProvider(new MutableOptionsMonitor<DlnaOptions>(options));
+            _ = await IndexInScopeAsync(provider);
+
+            // Act - what DlnaOptionsDefaults makes of a configuration naming no source folder.
+            options.Library.SourceFolders = [AppContext.BaseDirectory];
+            _ = await IndexInScopeAsync(provider);
+
+            var listed = await DirectoriesIn(provider).GetSourceRootsAsync(cancellationToken: CancellationToken.None);
+            var kept = await DirectoriesIn(provider).GetByPathAsync(fullPath: _mediaRoot, cancellationToken: CancellationToken.None);
+
+            // Assert
+            kept.Should().NotBeNull(
+                "because a fallback nobody chose is not a decision to stop sharing the library it replaced");
+            listed.Select(static root => root.FullPath).Should().NotContain(_mediaRoot,
+                "because the listing offers configured source folders only, and the fallback names another");
         }
 
         /// <summary>
@@ -2647,7 +2718,7 @@ namespace DlnaServer.IntegrationTests
         {
             var services = new ServiceCollection();
 
-            _ = services.AddLogging();
+            _ = services.AddLogging(builder => builder.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
             _ = services.AddSingleton(TimeProvider.System);
             _ = services.AddSingleton<ITemporaryFolderVisibility, TemporaryFolderVisibility>();
             _ = services.AddDlnaPersistence($"Data Source={_databasePath}");
@@ -2661,6 +2732,19 @@ namespace DlnaServer.IntegrationTests
             _ = services.AddSingleton(monitor);
 
             return services.BuildServiceProvider();
+        }
+
+        private static async Task<LibraryIndexResult> IndexInScopeAsync(ServiceProvider provider)
+        {
+            using var scope = provider.CreateScope();
+
+            return await scope.ServiceProvider.GetRequiredService<ILibraryIndexer>()
+                .IndexAsync(CancellationToken.None);
+        }
+
+        private static IMediaDirectoryRepository DirectoriesIn(ServiceProvider provider)
+        {
+            return provider.CreateScope().ServiceProvider.GetRequiredService<IMediaDirectoryRepository>();
         }
 
         /// <summary>

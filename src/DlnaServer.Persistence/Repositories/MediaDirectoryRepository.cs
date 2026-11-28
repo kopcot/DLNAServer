@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using DlnaServer.Core.Configuration;
 using DlnaServer.Core.Diagnostics;
 using DlnaServer.Core.Contracts;
+using DlnaServer.Core.Files;
 using DlnaServer.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -9,7 +10,7 @@ using Microsoft.Extensions.Options;
 namespace DlnaServer.Persistence.Repositories
 {
     /// <inheritdoc cref="IMediaDirectoryRepository"/>
-    internal sealed class MediaDirectoryRepository : IMediaDirectoryRepository
+    internal sealed partial class MediaDirectoryRepository : IMediaDirectoryRepository
     {
         /// <summary>
         /// Ceiling on a search, however much the caller asks for.
@@ -23,15 +24,18 @@ namespace DlnaServer.Persistence.Repositories
         private readonly DlnaDbContext _dbContext;
         private readonly IOptionsMonitor<DlnaOptions> _options;
         private readonly ITemporaryFolderVisibility _visibility;
+        private readonly ILogger<MediaDirectoryRepository> _logger;
 
         public MediaDirectoryRepository(
             DlnaDbContext dbContext,
             IOptionsMonitor<DlnaOptions> options,
-            ITemporaryFolderVisibility visibility)
+            ITemporaryFolderVisibility visibility,
+            ILogger<MediaDirectoryRepository> logger)
         {
             _dbContext = dbContext;
             _options = options;
             _visibility = visibility;
+            _logger = logger;
         }
 
         /// <remarks>
@@ -58,12 +62,23 @@ namespace DlnaServer.Persistence.Repositories
             return ProjectDirectories(d => d.FullPath == fullPath).FirstOrDefaultAsync(cancellationToken);
         }
 
+        /// <remarks>
+        /// A row keeps <c>IsSourceRoot</c> after configuration stops naming its folder - only a scan
+        /// re-roots or removes it, and the removal limit can hold that back indefinitely - so the stored
+        /// flag alone would keep a folder the operator stopped sharing at the top of every listing. Each
+        /// call therefore also keeps only the rows lying under a source folder configured right now,
+        /// with no stored state: taking a folder out lists it no more and putting it back lists it again,
+        /// scan or no scan. On the application-folder fallback that hides every root kept from before.
+        /// Filtered after the query rather than in it, because there is one row per source folder.
+        /// </remarks>
         public async Task<IReadOnlyList<MediaDirectoryDto>> GetSourceRootsAsync(
             CancellationToken cancellationToken = default)
         {
-            return await ProjectDirectories(static d => d.IsSourceRoot, listing: true)
+            var stored = await ProjectDirectories(static d => d.IsSourceRoot, listing: true)
                 .OrderBy(static d => d.Name)
                 .ToListAsync(cancellationToken);
+
+            return KeepConfiguredSourceRoots(stored);
         }
 
         public Task<int> CountChildrenAsync(
@@ -157,7 +172,6 @@ namespace DlnaServer.Persistence.Repositories
                 {
                     PublicId = d.PublicId,
                     FullPath = d.FullPath,
-                    IsSourceRoot = d.IsSourceRoot,
                 })
                 .ToListAsync(cancellationToken);
         }
@@ -189,7 +203,6 @@ namespace DlnaServer.Persistence.Repositories
                 {
                     PublicId = d.PublicId,
                     FullPath = d.FullPath,
-                    IsSourceRoot = d.IsSourceRoot,
                 })
                 .ToListAsync(cancellationToken);
         }
@@ -399,6 +412,71 @@ namespace DlnaServer.Persistence.Repositories
             var visibleFiles = HiddenPathQuery.ExcludeHiddenFiles(_dbContext.Files.AsNoTracking(), hiddenFolders);
 
             return SubtreeRange.WithAnyFileBeneath(query, visibleFiles);
+        }
+
+        private List<MediaDirectoryDto> KeepConfiguredSourceRoots(List<MediaDirectoryDto> stored)
+        {
+            var configured = ResolveSourceFolders(_options.CurrentValue.Library.SourceFolders);
+            List<string>? skipped = null;
+
+            for (var index = stored.Count - 1; index >= 0; index--)
+            {
+                var fullPath = stored[index].FullPath;
+
+                if (!IsUnderAny(fullPath, configured))
+                {
+                    (skipped ??= []).Add(fullPath);
+                    stored.RemoveAt(index);
+                }
+            }
+
+            if (skipped is not null)
+            {
+                LogUnconfiguredSourceRootsSkipped(skipped.Count, skipped, configured);
+            }
+
+            return stored;
+        }
+
+        /// <summary>
+        /// The configured source folders in the form the indexer stores them in.
+        /// </summary>
+        /// <remarks>
+        /// The same resolution as <c>LibraryIndexer.NormaliseSourceFolders</c>, which owns what a stored
+        /// path looks like: the fallback's <c>AppContext.BaseDirectory</c> ends in a separator, and on
+        /// Windows <c>D:/Media</c> is stored as <c>D:\Media</c>. Nested entries are left in - a row under
+        /// either is under the outer one anyway.
+        /// </remarks>
+        private static List<string> ResolveSourceFolders(IList<string> sourceFolders)
+        {
+            var resolved = new List<string>(sourceFolders.Count);
+
+            for (var index = 0; index < sourceFolders.Count; index++)
+            {
+                var folder = sourceFolders[index];
+
+                if (!string.IsNullOrWhiteSpace(folder))
+                {
+                    resolved.Add(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)));
+                }
+            }
+
+            return resolved;
+        }
+
+        private static bool IsUnderAny(
+            string fullPath,
+            List<string> folders)
+        {
+            for (var index = 0; index < folders.Count; index++)
+            {
+                if (StoredPath.IsUnder(fullPath, folders[index]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private IQueryable<MediaDirectoryDto> ProjectDirectories(

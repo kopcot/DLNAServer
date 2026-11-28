@@ -2,6 +2,7 @@ using DlnaServer.Core.Configuration;
 using DlnaServer.Persistence;
 using DlnaServer.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using static DlnaServer.UnitTests.Persistence.PersistenceTestData;
 
 namespace DlnaServer.UnitTests.Persistence
@@ -84,7 +85,7 @@ namespace DlnaServer.UnitTests.Persistence
 
             // Act - the scan that follows a rebuild, in miniature.
             await using var rescan = _database.CreateContext();
-            var directories = new MediaDirectoryRepository(rescan, Options(), Visibility());
+            var directories = new MediaDirectoryRepository(rescan, Options(), Visibility(), NullLogger<MediaDirectoryRepository>.Instance);
             var stored = await directories.AddRangeAsync(
                 directories: [CreateDirectory("/media", "media", depth: 1, isSourceRoot: true)],
                 cancellationToken: CancellationToken.None);
@@ -199,7 +200,7 @@ namespace DlnaServer.UnitTests.Persistence
 
         private static async Task SeedAsync(DlnaDbContext context)
         {
-            var directories = new MediaDirectoryRepository(context, Options(), Visibility());
+            var directories = new MediaDirectoryRepository(context, Options(), Visibility(), NullLogger<MediaDirectoryRepository>.Instance);
             var roots = await directories.AddRangeAsync(
                 directories: [CreateDirectory("/media", "media", depth: 1, isSourceRoot: true)],
                 cancellationToken: CancellationToken.None);

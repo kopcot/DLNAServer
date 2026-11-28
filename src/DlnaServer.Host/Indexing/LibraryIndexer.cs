@@ -203,8 +203,6 @@ namespace DlnaServer.Host.Indexing
                         var isOverrideUsed = HoldBackRemovalsOverTheLimit(tallies, isOverrideArmed);
                         isOverrideDecided = true;
 
-                        await HideHeldBackSourceRootsAsync(tallies[^1], cancellationToken);
-
                         (removedFiles, removedDirectories, isHalted) = await RemoveCollectedAsync(
                             scanOptions.SourceFolders,
                             tallies,
@@ -907,12 +905,6 @@ namespace DlnaServer.Host.Indexing
 
                     tally.DirectoriesToDelete.Add(indexed.PublicId);
                     hasMissing = true;
-
-                    // A source folder configuration no longer names - hidden from listings if its group is held back.
-                    if (tally.SourceFolder is null && indexed.IsSourceRoot)
-                    {
-                        tally.StaleSourceRoots.Add(indexed);
-                    }
                 }
 
                 // The same re-check as the file pass, and it matters more here: a directory delete cascades.
@@ -1003,40 +995,6 @@ namespace DlnaServer.Host.Indexing
             }
 
             return isOverrideUsed;
-        }
-
-        /// <summary>
-        /// Takes the source folders configuration no longer names out of the listings while their removal
-        /// is held back, keeping every row.
-        /// </summary>
-        /// <remarks>
-        /// Without this a folder taken out of the settings to stop sharing it stayed at the top of Browse
-        /// and the Library page until an operator found the log line, because the source-root listing reads
-        /// the row's flag. Clearing the flag hides it from both; lookup by identifier is untouched, so a
-        /// renderer mid-stream is not cut off. Configuring the folder again sets the flag back
-        /// (<see cref="RerootKnownDirectoriesAsync"/>), and the override removes the rows.
-        /// </remarks>
-        private async Task HideHeldBackSourceRootsAsync(
-            RemovalTally uncovered,
-            CancellationToken cancellationToken)
-        {
-            if (!uncovered.IsHeldBack)
-            {
-                return;
-            }
-
-            for (var index = 0; index < uncovered.StaleSourceRoots.Count; index++)
-            {
-                var root = uncovered.StaleSourceRoots[index];
-
-                _ = await _directories.SetHierarchyAsync(
-                    root.PublicId,
-                    parentPublicId: null,
-                    isSourceRoot: false,
-                    cancellationToken);
-
-                LogHeldBackSourceRootHidden(root.FullPath);
-            }
         }
 
         /// <summary>
@@ -1687,8 +1645,7 @@ namespace DlnaServer.Host.Indexing
         /// Rows, not cascade results: a gone file counts once in <see cref="FilesToDelete"/>, a gone folder once
         /// in <see cref="DirectoriesToDelete"/>, and the files under a gone folder are found gone by the file
         /// walk on their own. The one exception is <see cref="CascadedRows"/>. Identifiers only, never
-        /// paths, save the handful of <see cref="StaleSourceRoots"/>: a whole 25,000-row library is about
-        /// 400 KB of them.
+        /// paths: a whole 25,000-row library is about 400 KB of them.
         /// </remarks>
         private sealed class RemovalTally
         {
@@ -1718,11 +1675,6 @@ namespace DlnaServer.Host.Indexing
             public int CascadedRows { get; set; }
 
             public bool IsHeldBack { get; set; }
-
-            /// <summary>
-            /// Rows still flagged as source folders that configuration no longer names - the last tally only.
-            /// </summary>
-            public List<IndexedDirectoryDto> StaleSourceRoots { get; } = [];
 
             public int RowsToDelete => FilesToDelete.Count + DirectoriesToDelete.Count + CascadedRows;
         }

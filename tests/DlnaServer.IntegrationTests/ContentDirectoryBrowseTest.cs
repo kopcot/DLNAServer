@@ -12,6 +12,7 @@ using DlnaServer.Host.Upnp.Control;
 using DlnaServer.Media;
 using DlnaServer.Persistence;
 using DlnaServer.Persistence.Repositories;
+using DlnaServer.Upnp.Soap.ContentDirectory;
 using DlnaServer.Upnp.Ssdp;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -142,6 +143,55 @@ namespace DlnaServer.IntegrationTests
             page.Didl.Items.Should().HaveCount(3, "because the second page holds all three films");
             readsForThree.Should().Be(readsForOne,
                 "because one page is one decision about which subtitle types are offered, not one read per film");
+        }
+
+        /// <summary>
+        /// A television's root lists configured source folders only: one taken out of the settings is gone
+        /// from it before any scan has run, and back as soon as it is configured again.
+        /// </summary>
+        [Test]
+        public async Task Browse_TheRootAfterASourceFolderLeavesTheSettings_ListsItOnlyWhileConfigured()
+        {
+            // Arrange
+            CreateFile("a.mkv");
+
+            using var scope = _provider.CreateScope();
+            _ = await scope.ServiceProvider.GetRequiredService<ILibraryIndexer>().IndexAsync(CancellationToken.None);
+
+            var service = new ContentDirectoryService(
+                scope.ServiceProvider.GetRequiredService<IMediaDirectoryRepository>(),
+                scope.ServiceProvider.GetRequiredService<IMediaFileRepository>(),
+                scope.ServiceProvider.GetRequiredService<ISubtitleRepository>(),
+                new HttpContextAccessor(),
+                new UpnpDeviceRegistry(new NoAddressProvider(), "test", 26852),
+                new MediaCacheBacklog(),
+                new StaticOptionsMonitor<DlnaOptions>(_options),
+                NullLogger<ContentDirectoryService>.Instance);
+            var sourceFolder = Path.GetFileName(_mediaRoot);
+
+            // Act
+            _options.Library.SourceFolders = [Path.Combine(_mediaRoot, "elsewhere")];
+            var whileNotConfigured = await BrowseRootAsync(service);
+
+            _options.Library.SourceFolders = [_mediaRoot];
+            var configuredAgain = await BrowseRootAsync(service);
+
+            // Assert
+            whileNotConfigured.Didl.Containers.Should().BeEmpty(
+                "because a folder the settings no longer name is not offered, scan or no scan");
+            configuredAgain.Didl.Containers.Select(static container => container.Title).Should().Equal([sourceFolder],
+                "because naming the folder again offers it again");
+        }
+
+        private static Task<BrowseResponse> BrowseRootAsync(ContentDirectoryService service)
+        {
+            return service.Browse(
+                ObjectID: "0",
+                BrowseFlag: "BrowseDirectChildren",
+                Filter: "*",
+                StartingIndex: 0,
+                RequestedCount: 0,
+                SortCriteria: string.Empty);
         }
 
         private void CreateFile(string relativePath)

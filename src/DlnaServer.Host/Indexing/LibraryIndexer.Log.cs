@@ -210,17 +210,8 @@ namespace DlnaServer.Host.Indexing
                 + "back if the files really are gone")]
         private partial void LogOverrideSpentUnused(string reason);
 
-        /// <summary>
-        /// Information: the hold-back already logged EventId 20 at Error; this says what that does to the
-        /// listings, folder by folder.
-        /// </summary>
-        [LoggerMessage(
-            EventId = 23,
-            Level = LogLevel.Information,
-            Message = "'{DirectoryPath}' is no longer a configured source folder and its removal is held back, "
-                + "so it is hidden from Browse and the Library page; its rows are kept until the override "
-                + "lets them go or it is configured again")]
-        private partial void LogHeldBackSourceRootHidden(string directoryPath);
+        // EventId 23 is retired, not free: it logged a held-back source folder being hidden by clearing its
+        // stored flag, which MediaDirectoryRepository.GetSourceRootsAsync now does on read (its EventId 1).
 
         /// <summary>
         /// Warning: the override was spent on a removal a halt then cut short, and it is not re-armed - the

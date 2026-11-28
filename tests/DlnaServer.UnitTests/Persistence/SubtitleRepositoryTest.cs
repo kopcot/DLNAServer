@@ -6,6 +6,7 @@ using DlnaServer.Persistence;
 using DlnaServer.Persistence.Entities;
 using DlnaServer.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DlnaServer.UnitTests.Persistence
 {
@@ -353,7 +354,8 @@ namespace DlnaServer.UnitTests.Persistence
             var directories = new MediaDirectoryRepository(
                 context,
                 new StaticOptionsMonitor<DlnaOptions>(new DlnaOptions()),
-                new FixedFolderVisibility(hiddenFromListings: [], hiddenFromDelivery: []));
+                new FixedFolderVisibility(hiddenFromListings: [], hiddenFromDelivery: []),
+                NullLogger<MediaDirectoryRepository>.Instance);
             var folders = await directories.AddRangeAsync(
                 directories:
                 [

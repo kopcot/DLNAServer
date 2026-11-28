@@ -8,6 +8,7 @@ using DlnaServer.Core.Configuration;
 using DlnaServer.Persistence;
 using DlnaServer.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DlnaServer.UnitTests.Persistence
 {
@@ -2933,7 +2934,8 @@ namespace DlnaServer.UnitTests.Persistence
             return new MediaDirectoryRepository(
                 context,
                 new StaticOptionsMonitor<DlnaOptions>(options),
-                new FixedFolderVisibility(hiddenFromListings: excludeFolders, hiddenFromDelivery: []));
+                new FixedFolderVisibility(hiddenFromListings: excludeFolders, hiddenFromDelivery: []),
+                NullLogger<MediaDirectoryRepository>.Instance);
         }
 
 

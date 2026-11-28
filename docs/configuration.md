@@ -36,6 +36,7 @@ a run of whole path segments rather than from the root, so it also hides the sam
 `/app/logs` hides `/share/x/app/logs` too; it can hide more than its own folder, never less. The database,
 `config.json` and their backups are not excluded at all - they are files, not folders - and the file watcher
 ignores every change to them instead, deletes included. A warning names the folder it fell back to.
+The folders indexed before the fallback are kept rather than removed, but Browse's root and the Library page list only configured source folders, so they are not offered until the configuration names them again.
 The container image avoids the fallback: `DLNA_INITIAL_SOURCE_FOLDER=/media` is written as the source folder
 into a `config.json` created because none existed - only then, so the Settings page owns the folder
 afterwards. The QNAP compose relies on that; the remote-admin compose and the MikroTik script still set

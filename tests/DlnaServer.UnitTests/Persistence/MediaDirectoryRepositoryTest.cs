@@ -3,6 +3,7 @@ using DlnaServer.Core.Configuration;
 using DlnaServer.Persistence;
 using DlnaServer.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using static DlnaServer.UnitTests.Persistence.PersistenceTestData;
 
 namespace DlnaServer.UnitTests.Persistence
@@ -161,22 +162,25 @@ namespace DlnaServer.UnitTests.Persistence
         {
             // Arrange
             await using var context = _database.CreateContext();
-            var repository = CreateRepository(context);
+            var media = HostPath("/media");
+            var photos = HostPath("/photos");
+            var movies = Path.Combine(media, "movies");
+            var repository = CreateRepository(context, ServingOptions(media, photos));
             var roots = await repository.AddRangeAsync(
                 directories:
                 [
-                    CreateDirectory("/media", "media", depth: 1, isSourceRoot: true),
-                    CreateDirectory("/photos", "photos", depth: 1, isSourceRoot: true),
+                    CreateDirectory(media, "media", depth: 1, isSourceRoot: true),
+                    CreateDirectory(photos, "photos", depth: 1, isSourceRoot: true),
                 ],
                 cancellationToken: CancellationToken.None);
             _ = await repository.AddRangeAsync(
                 directories:
                 [
-                    CreateDirectory("/media/movies", "movies", depth: 2, isSourceRoot: false, parent: roots[0].PublicId),
+                    CreateDirectory(movies, "movies", depth: 2, isSourceRoot: false, parent: roots[0].PublicId),
                 ],
                 cancellationToken: CancellationToken.None);
 
-            await AddMediaAsync(context, "/media/movies", "/photos");
+            await AddMediaAsync(context, movies, photos);
 
             // Act
             var actual = await repository.GetSourceRootsAsync(CancellationToken.None);
@@ -613,13 +617,20 @@ namespace DlnaServer.UnitTests.Persistence
         /// A root keeps its separator when stored, and the visible-media range appended another to it,
         /// so a whole drive used as a source folder vanished from every listing.
         /// </summary>
+        /// <remarks>
+        /// The children half runs on both systems - a database indexed on the other one is a real shape.
+        /// The source-folder half only where the root is one: the listing resolves configured folders the
+        /// way the indexer does, and <c>/</c> resolves to a drive on Windows.
+        /// </remarks>
         [TestCase("/")]
         [TestCase(@"D:\")]
         public async Task GetSourceRootsAsync_WithARootSourceFolder_ListsItAndItsChildren(string root)
         {
+            var isRootOnThisSystem = Path.IsPathFullyQualified(root);
+
             // Arrange
             await using var context = _database.CreateContext();
-            var repository = CreateRepository(context);
+            var repository = CreateRepository(context, ServingOptions(root));
             var films = $"{root}Films";
             var roots = await repository.AddRangeAsync(
                 directories: [CreateDirectory(root, root, depth: 1, isSourceRoot: true)],
@@ -641,10 +652,121 @@ namespace DlnaServer.UnitTests.Persistence
                 cancellationToken: CancellationToken.None);
 
             // Assert
-            sourceRoots.Should().ContainSingle(d => d.FullPath == root,
-                "because a root holding a visible file is a source folder like any other");
+            if (isRootOnThisSystem)
+            {
+                sourceRoots.Should().ContainSingle(d => d.FullPath == root,
+                    "because a root holding a visible file is a source folder like any other");
+            }
+
             children.Should().ContainSingle(d => d.Name == "Films",
                 "because the folder on the root holds a visible file as well");
+        }
+
+        /// <summary>
+        /// A source folder taken out of the settings keeps its row - only a scan removes it, and the
+        /// removal limit can hold that back - but it leaves the listing at once, scan or no scan.
+        /// </summary>
+        [Test]
+        public async Task GetSourceRootsAsync_WithARootNoLongerConfigured_LeavesItOutUntilItIsConfiguredAgain()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var media = HostPath("/media");
+            var old = HostPath("/old");
+            var options = ServingOptions(media);
+            var repository = CreateRepository(context, options);
+            var roots = await repository.AddRangeAsync(
+                directories:
+                [
+                    CreateDirectory(media, "media", depth: 1, isSourceRoot: true),
+                    CreateDirectory(old, "old", depth: 1, isSourceRoot: true),
+                ],
+                cancellationToken: CancellationToken.None);
+            var oldPublicId = roots.Single(d => d.FullPath == old).PublicId;
+
+            await AddMediaAsync(context, media, old);
+
+            // Act
+            var listedWhileNotConfigured = await repository.GetSourceRootsAsync(CancellationToken.None);
+            var lookedUp = await repository.GetByPublicIdAsync(
+                publicId: oldPublicId,
+                cancellationToken: CancellationToken.None);
+
+            options.Library.SourceFolders = [media, old];
+            var listedAgain = await repository.GetSourceRootsAsync(CancellationToken.None);
+
+            // Assert
+            listedWhileNotConfigured.Select(static d => d.Name).Should().Equal(["media"],
+                "because a folder the settings no longer name must not stay at the top of every listing");
+            lookedUp.Should().NotBeNull(
+                "because lookup by identifier is not a listing, so a renderer mid-stream is not cut off");
+            listedAgain.Select(static d => d.Name).Should().Equal(["media", "old"],
+                "because naming the folder again lists it again, with no scan needed");
+        }
+
+        /// <summary>
+        /// The application-folder fallback is a configured source folder like any other - written with a
+        /// trailing separator - so it is listed, and the roots kept from before it are not.
+        /// </summary>
+        [Test]
+        public async Task GetSourceRootsAsync_OnTheFallback_ListsTheApplicationFolderOnly()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var applicationFolder = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+            var kept = HostPath("/media");
+            // The host's AppContext.BaseDirectory ends in a separator; the test host's need not, so add it.
+            var fallback = applicationFolder + Path.DirectorySeparatorChar;
+            var repository = CreateRepository(context, ServingOptions(fallback));
+            _ = await repository.AddRangeAsync(
+                directories:
+                [
+                    CreateDirectory(applicationFolder, "app", depth: 1, isSourceRoot: true),
+                    CreateDirectory(kept, "media", depth: 1, isSourceRoot: true),
+                ],
+                cancellationToken: CancellationToken.None);
+
+            await AddMediaAsync(context, applicationFolder, kept);
+
+            // Act
+            var listed = await repository.GetSourceRootsAsync(CancellationToken.None);
+
+            // Assert
+            listed.Select(static d => d.FullPath).Should().Equal([applicationFolder],
+                "because the fallback serves the application folder, and the folders kept from before it "
+                + "are no longer configured");
+        }
+
+        /// <summary>
+        /// A row still flagged as a source folder below a configured one - configured before its parent
+        /// was, and not re-rooted by a scan yet - is under a configured folder, so it stays listed; a
+        /// sibling sharing only the start of the name is not.
+        /// </summary>
+        [Test]
+        public async Task GetSourceRootsAsync_WithARootBelowAConfiguredFolder_ListsItButNotAPrefixSibling()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var media = HostPath("/media");
+            var films = Path.Combine(media, "films");
+            var sibling = HostPath("/media2");
+            var repository = CreateRepository(context, ServingOptions(media));
+            _ = await repository.AddRangeAsync(
+                directories:
+                [
+                    CreateDirectory(films, "films", depth: 1, isSourceRoot: true),
+                    CreateDirectory(sibling, "media2", depth: 1, isSourceRoot: true),
+                ],
+                cancellationToken: CancellationToken.None);
+
+            await AddMediaAsync(context, films, sibling);
+
+            // Act
+            var listed = await repository.GetSourceRootsAsync(CancellationToken.None);
+
+            // Assert
+            listed.Select(static d => d.Name).Should().Equal(["films"],
+                "because coverage is decided on whole path segments, as the indexer decides it");
         }
 
         /// <remarks>
@@ -741,10 +863,40 @@ namespace DlnaServer.UnitTests.Persistence
             var options = new DlnaOptions();
             options.Library.ExcludeFolders = excludeFolders;
 
+            return CreateRepository(context, options);
+        }
+
+        /// <remarks>
+        /// The options are held, not copied, so a test can change the source folders between two calls
+        /// the way a save on the Settings page does.
+        /// </remarks>
+        private static MediaDirectoryRepository CreateRepository(
+            DlnaDbContext context,
+            DlnaOptions options)
+        {
             return new MediaDirectoryRepository(
                 context,
                 new StaticOptionsMonitor<DlnaOptions>(options),
-                new FixedFolderVisibility(hiddenFromListings: excludeFolders, hiddenFromDelivery: []));
+                new FixedFolderVisibility(hiddenFromListings: options.Library.ExcludeFolders, hiddenFromDelivery: []),
+                NullLogger<MediaDirectoryRepository>.Instance);
+        }
+
+        private static DlnaOptions ServingOptions(params string[] sourceFolders)
+        {
+            var options = new DlnaOptions();
+            options.Library.SourceFolders = sourceFolders;
+            options.Library.ExcludeFolders = [];
+
+            return options;
+        }
+
+        /// <summary>
+        /// A path in the form the indexer stores on this operating system - <c>/media</c> is
+        /// <c>C:\media</c> on Windows - which is the form the source-folder listing compares.
+        /// </summary>
+        private static string HostPath(string path)
+        {
+            return Path.GetFullPath(path);
         }
 
     }
