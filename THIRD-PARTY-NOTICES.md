@@ -20,8 +20,8 @@ these packages and, for SkiaSharp and SQLite, their native libraries.
 | MetadataExtractor | 2.9.3 | Apache-2.0 |
 | Serilog.AspNetCore | 10.0.0 | Apache-2.0 |
 | Serilog.Sinks.File | 7.0.0 | Apache-2.0 |
-| SkiaSharp | 4.154.0 | MIT |
-| SkiaSharp.NativeAssets.Linux.NoDependencies | 4.154.0 | MIT |
+| SkiaSharp | 4.157.0 | MIT |
+| SkiaSharp.NativeAssets.Linux.NoDependencies | 4.157.0 | MIT |
 | SoapCore | 1.2.1.18 | MIT |
 | SQLitePCLRaw.lib.e_sqlite3 | 3.53.3 | Public domain (SQLite), declared as a licence file in the package rather than an SPDX expression |
 | System.Security.Cryptography.Xml | 8.0.5 | MIT |
@@ -40,7 +40,7 @@ Not part of any deployment. Listed for completeness.
 | NUnit | 5.0.0 | MIT |
 | NUnit.Analyzers | 4.15.0 | MIT |
 | NUnit3TestAdapter | 6.3.1 | MIT |
-| Selenium.WebDriver | 4.52.0 | Apache-2.0 |
+| Selenium.WebDriver | 4.53.0 | Apache-2.0 |
 | coverlet.collector | 10.1.1 | MIT |
 
 `Directory.Packages.props` also pins `Microsoft.AspNetCore.Mvc.Testing` 8.0.11, but no project references

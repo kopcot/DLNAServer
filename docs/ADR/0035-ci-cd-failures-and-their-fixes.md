@@ -20,7 +20,7 @@ The durable rules these failures produced, each recorded where it lives:
 | A framework move is a deliberate change, never a Dependabot bump - the Dockerfile names the `8.0` tags and Dependabot no longer watches the base images | 3, 21 | `Dockerfile`, [0037](0037-base-images-by-tag-not-digest.md) |
 | Every change is built and tested on Linux **and** Windows | 4, 6 | `dotnet.yml`, [workflows README](../../.github/workflows/README.md) |
 | `SkiaSharp` and its native Linux package arrive in one Dependabot group | 6 | `.github/dependabot.yml` |
-| Dependabot proposes no major of `Microsoft.Extensions.*`, `System.*` or EF Core: those follow a .NET major, and the solution stays on `net8.0` | 23 | `.github/dependabot.yml` |
+| Dependabot proposes no major of `Microsoft.Extensions.*`, `System.*`, EF Core or `Serilog.AspNetCore`: those follow a .NET major, and the solution stays on `net8.0` | 23 | `.github/dependabot.yml` |
 | A one-off red concurrency test is a defect report, not noise | 7, 8 | this file |
 | Lint workflows with `actionlint -shellcheck` and `zizmor .` from the repository root, with a token | 9, 10 | [workflows README](../../.github/workflows/README.md) |
 | The runtime image runs `apt-get upgrade`, and that layer is never cached | 12, 14 | `Dockerfile`, `docker.yml` |
@@ -250,13 +250,13 @@ Each is recorded in [decisions.md](../decisions.md) section 7, *CI and release t
 ### 23. Dependabot moved `Microsoft.Extensions.*` to 11.0.0 - "doesn't support net8.0"
 
 - **Workflow / job:** `.NET` -> `Build and test (ubuntu-latest)`, `Build` step, on Dependabot pull requests
-- **Runs:** 2026-11-24, 45448965833 (PR #55) and 45449153235 (PR #56); 2026-11-28, 46183687580, 46187538021 (#55) and 46183730447, 46187265300 (#56). PR #52 (`microsoft` group) failed first on entry 15's NU1004, 44137101631, and carries the same 11.0.0 versions.
+- **Runs:** 2026-11-24, 45448965833 (PR #55) and 45449153235 (PR #56); 2026-11-28, 46183687580, 46187538021 (#55) and 46183730447, 46187265300 (#56). PR #52 (`microsoft` group) failed first on entry 15's NU1004, 44137101631, and carries the same 11.0.0 versions. 2026-11-28, after the ignore rules: the PR runs of #63 (`microsoft` group, superseded by #66) 46190973904, 46190973907, #65 46191131004, 46191130999 and #66 46191228641, 46191228583; `main` at `62b8fef` 46191633659, 46191633690 and at `61363af` 46193985777, 46193985778; #64 46191973692, 46191973683 - every one NU1004.
 - **Error:** `System.Diagnostics.DiagnosticSource.targets(4,5): error : System.Diagnostics.DiagnosticSource 11.0.0 doesn't support net8.0 and has not been tested with it.`, and the same for `Microsoft.Extensions.DependencyInjection.Abstractions` and `Microsoft.Extensions.Logging.Abstractions` 11.0.0
 - **Root cause:** the 11.x `Microsoft.Extensions.*` and `System.*` packages ship with .NET 11 and warn on `net8.0`, which `-warnaserror` makes an error. Dependabot only ignored majors of `System.Security.Cryptography.Xml`, so the weekly `microsoft` group kept proposing them, bundled with patches that were fine.
-- **Fix:** 2026-11-28 - the patch half of #55 (EF Core 9.0.23, Microsoft.NET.Test.Sdk 18.12.0) applied by hand, and `.github/dependabot.yml` ignores `version-update:semver-major` for `Microsoft.Extensions.*`, `System.*` and `Microsoft.EntityFrameworkCore*` (EF Core 10 needs net10 as well). #52, #55 and #56 are left to the maintainer to close.
-- **Prevent / detect:** the ignore rules. Moving to a new .NET is a deliberate change, as entry 3 says for the base images; the `.NET` build is the detector.
+- **Fix:** 2026-11-28 - the patch half of #55 (EF Core 9.0.23, Microsoft.NET.Test.Sdk 18.12.0) applied by hand, and `.github/dependabot.yml` ignores `version-update:semver-major` for `Microsoft.Extensions.*`, `System.*` and `Microsoft.EntityFrameworkCore*` (EF Core 10 needs net10 as well). #52, #55 and #56 are left to the maintainer to close. **The ignore rules did not hold.** PR #66, opened six minutes after them on top of that commit, "updated" `Serilog.AspNetCore` 10.0.0 -> 11.0.0, which no rule covered, and "pinned" both abstractions at 11.0.0 as its peers: on `net8.0` Serilog.AspNetCore 11 resolves its `netstandard2.0` group, which pulls `Serilog.Extensions.Hosting` 11.0.0 and with it the 11.x `Microsoft.Extensions.*` line. #66 and #65 (the SkiaSharp pair) each refreshed only the lock files of the projects referencing the package directly; all three of #64, #65 and #66 were merged with `Build and test` and `Container build` red - `main` has no required status checks - and `main` failed restore on NU1004 at `62b8fef` and `61363af`, entry 15's mechanism hiding this entry's error behind it. #64's own lock refresh was complete; its head `3774216` failed only because it sat on the broken `main`. The three were moved back to 10.0.14 and 10.0.0 by hand, #64's Selenium 4.53.0 and #65's SkiaSharp pair 4.157.0 kept, every lock file regenerated with `--force-evaluate`, and `.github/dependabot.yml` ignores `version-update:semver-major` for `Serilog.AspNetCore` as well.
+- **Prevent / detect:** the ignore rules, `Serilog.AspNetCore` included - an ignored package can still arrive as the pinned peer of one that is not, so a package whose major follows the .NET major needs its own rule. Moving to a new .NET is a deliberate change, as entry 3 says for the base images. The `.NET` build is the detector, and it detected #64-#66 at pull-request time: a Dependabot pull request with a red build is not merged.
 
-## Run index - 74 failed runs
+## Run index - 86 failed runs
 
 | Entry | Runs |
 | --- | --- |
@@ -278,6 +278,6 @@ Each is recorded in [decisions.md](../decisions.md) section 7, *CI and release t
 | 18 | 38614114898 |
 | 21 | 41813144859, 42008531399, 42201125787, 42359966301, 42468555375, 42603452612 |
 | 22 | 46138930847, 46183061900, 46183061871, 46183480259, 46186691995 |
-| 23 | 45448965833, 45449153235, 46183687580, 46183730447, 46187265300, 46187538021 |
+| 23 | 45448965833, 45449153235, 46183687580, 46183730447, 46187265300, 46187538021, 46190973904, 46190973907, 46191130999, 46191131004, 46191228583, 46191228641, 46191633659, 46191633690, 46191973683, 46191973692, 46193985777, 46193985778 |
 
 Entries 11, 19 and 20 have no failed run. Run 35789559743 failed on two causes and is counted under both 3 and 7.
