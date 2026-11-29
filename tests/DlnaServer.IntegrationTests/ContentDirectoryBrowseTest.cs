@@ -19,6 +19,7 @@ using DlnaServer.Upnp.Soap.ContentDirectory;
 using DlnaServer.Upnp.Ssdp;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -209,6 +210,11 @@ namespace DlnaServer.IntegrationTests
                     .IndexAsync(cancellationToken: CancellationToken.None);
             }
 
+            // Recorded so a failed pass - the untagged-command guard throwing inside it, say - ends the wait as an
+            // Error the assertion names, instead of a timeout over an empty root.
+            using var logs = new RecordingLoggerProvider();
+            using var loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+
             var watch = new ResyncRecordingWatch();
             var readySignal = new DatabaseReadySignal();
             readySignal.MarkReady();
@@ -223,22 +229,29 @@ namespace DlnaServer.IntegrationTests
                     configurationPath: Path.Combine(_mediaRoot, "config.json"),
                     databaseConnectionString: $"Data Source={_databasePath}"),
                 _provider.GetRequiredService<ISourceFolderChecker>(),
-                NullLogger<FileWatcherHostedService>.Instance);
+                loggerFactory.CreateLogger<FileWatcherHostedService>());
 
             await watcher.StartAsync(cancellationToken: CancellationToken.None);
             await watch.Started.WaitAsync(TimeSpan.FromSeconds(10));
 
             // Act
             _options.Library.SourceFolders = [films];
-            var titles = await WaitForRootTitlesAsync(expected: "Films", timeout: TimeSpan.FromSeconds(40));
+            var titles = await WaitForRootTitlesAsync(expected: "Films", logs: logs, timeout: TimeSpan.FromSeconds(40));
             await watcher.StopAsync(cancellationToken: CancellationToken.None);
 
             // Assert
+            logs.Entries
+                .Where(static entry => entry.Level >= LogLevel.Error)
+                .Select(static entry => $"{entry.Message} {entry.Exception}")
+                .Should().BeEmpty("because the pass the settings change schedules has to complete");
             titles.Should().Equal(["Films"],
                 "because the settings change alone has to re-root the narrowed folder, or a television lists nothing");
         }
 
-        private async Task<List<string>> WaitForRootTitlesAsync(string expected, TimeSpan timeout)
+        private async Task<List<string>> WaitForRootTitlesAsync(
+            string expected,
+            RecordingLoggerProvider logs,
+            TimeSpan timeout)
         {
             var deadline = DateTime.UtcNow + timeout;
             List<string> titles;
@@ -251,7 +264,9 @@ namespace DlnaServer.IntegrationTests
                 var response = await BrowseRootAsync(CreateService(scope));
                 titles = [.. response.Didl.Containers.Select(static container => container.Title)];
             }
-            while (!titles.Contains(expected, StringComparer.Ordinal) && DateTime.UtcNow < deadline);
+            while (!titles.Contains(expected, StringComparer.Ordinal)
+                && !logs.Entries.Any(static entry => entry.Level >= LogLevel.Error)
+                && DateTime.UtcNow < deadline);
 
             return titles;
         }

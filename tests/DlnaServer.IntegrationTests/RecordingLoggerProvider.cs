@@ -30,7 +30,8 @@ namespace DlnaServer.IntegrationTests
             string Category,
             EventId EventId,
             LogLevel Level,
-            string Message);
+            string Message,
+            Exception? Exception);
 
         private sealed class RecordingLogger : ILogger
         {
@@ -63,7 +64,7 @@ namespace DlnaServer.IntegrationTests
                 Exception? exception,
                 Func<TState, Exception?, string> formatter)
             {
-                _entries.Enqueue(new Entry(_category, eventId, logLevel, formatter(state, exception)));
+                _entries.Enqueue(new Entry(_category, eventId, logLevel, formatter(state, exception), exception));
             }
         }
     }

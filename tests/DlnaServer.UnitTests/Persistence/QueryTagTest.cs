@@ -90,26 +90,12 @@ namespace DlnaServer.UnitTests.Persistence
                     .ToList();
             }
 
-            public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
-                DbCommand command,
-                CommandEventData eventData,
-                InterceptionResult<DbDataReader> result,
-                CancellationToken cancellationToken = default)
+            // One override for every kind of execution, as in UntaggedCommandGuard: EF raises it once the text is set.
+            public override DbCommand CommandInitialized(CommandEndEventData eventData, DbCommand result)
             {
-                _commands.Add((eventData.CommandSource, command.CommandText));
+                _commands.Add((eventData.CommandSource, result.CommandText));
 
-                return ValueTask.FromResult(result);
-            }
-
-            public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
-                DbCommand command,
-                CommandEventData eventData,
-                InterceptionResult<int> result,
-                CancellationToken cancellationToken = default)
-            {
-                _commands.Add((eventData.CommandSource, command.CommandText));
-
-                return ValueTask.FromResult(result);
+                return result;
             }
         }
     }
