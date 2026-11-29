@@ -2082,6 +2082,35 @@ namespace DlnaServer.IntegrationTests
         }
 
         /// <summary>
+        /// The re-check runs before every delete chunk, not only the first: a root that drops after one
+        /// batch has gone stops the rest.
+        /// </summary>
+        /// <remarks>
+        /// 1,201 gone files are three chunks. The checker answers usable for the gate, the three file pages,
+        /// the folder page and the first chunk - six checks - then unusable before the second chunk.
+        /// </remarks>
+        [Test]
+        public async Task IndexAsync_WhenTheRootTurnsUnusableAfterTheFirstDeleteChunk_RemovesOnlyThatChunk()
+        {
+            // Arrange
+            CreateFiles(relativeFolder: "gone", count: 1_201);
+            CreateFiles(relativeFolder: "keep", count: 1);
+            _ = await IndexAsync();
+
+            Directory.Delete(Path.Combine(_mediaRoot, "gone"), recursive: true);
+            _deletionOverride.Arm();
+
+            // Act
+            var result = await IndexWithCheckerAsync(checker: new LaterUnusableSourceFolderChecker(usableChecks: 6));
+
+            // Assert
+            result.FilesRemoved.Should().Be(500,
+                "because the re-check before the second chunk finds the root unusable and halts the removal");
+            result.DirectoriesRemoved.Should().Be(0,
+                "because the folder deletes come after the file deletes and the halt stops those too");
+        }
+
+        /// <summary>
         /// A renamed folder's rows are walked twice - under the old path, then moved, under the new one -
         /// and must count once toward the root's size.
         /// </summary>

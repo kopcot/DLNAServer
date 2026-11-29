@@ -1659,6 +1659,9 @@ namespace DlnaServer.Host.Indexing
         /// </remarks>
         internal sealed class RemovalTally
         {
+            private readonly List<List<Guid>> _fileChunks = [];
+            private readonly List<List<Guid>> _directoryChunks = [];
+
             public RemovalTally(string? sourceFolder)
             {
                 SourceFolder = sourceFolder;
@@ -1674,13 +1677,15 @@ namespace DlnaServer.Host.Indexing
             /// </summary>
             public int IndexedRows { get; set; }
 
-            public List<List<Guid>> FileChunks { get; } = [];
+            public IReadOnlyList<List<Guid>> FileChunks => _fileChunks;
 
-            public List<List<Guid>> DirectoryChunks { get; } = [];
+            public IReadOnlyList<List<Guid>> DirectoryChunks => _directoryChunks;
 
-            public int FilesToDeleteCount { get; private set; }
+            // Summed from the chunks on every read rather than kept beside them, so a count can never
+            // disagree with the ids that are deleted. A few reads a pass over at most a few dozen chunks.
+            public int FilesToDeleteCount => CountIds(_fileChunks);
 
-            public int DirectoriesToDeleteCount { get; private set; }
+            public int DirectoriesToDeleteCount => CountIds(_directoryChunks);
 
             /// <summary>
             /// File rows that are still on disc but go anyway, by cascade, with a folder that configuration
@@ -1694,14 +1699,12 @@ namespace DlnaServer.Host.Indexing
 
             public void AddFile(Guid publicId)
             {
-                Append(FileChunks, publicId);
-                FilesToDeleteCount++;
+                Append(_fileChunks, publicId);
             }
 
             public void AddDirectory(Guid publicId)
             {
-                Append(DirectoryChunks, publicId);
-                DirectoriesToDeleteCount++;
+                Append(_directoryChunks, publicId);
             }
 
             private static void Append(
@@ -1714,6 +1717,18 @@ namespace DlnaServer.Host.Indexing
                 }
 
                 chunks[^1].Add(publicId);
+            }
+
+            private static int CountIds(List<List<Guid>> chunks)
+            {
+                var count = 0;
+
+                for (var index = 0; index < chunks.Count; index++)
+                {
+                    count += chunks[index].Count;
+                }
+
+                return count;
             }
         }
     }
