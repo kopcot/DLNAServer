@@ -588,7 +588,7 @@ namespace DlnaServer.Host.Indexing
 
                     if (!moved.Contains(gone.PublicId))
                     {
-                        missingGroups[index].FilesToDelete.Add(gone.PublicId);
+                        missingGroups[index].AddFile(gone.PublicId);
                     }
                 }
 
@@ -914,7 +914,7 @@ namespace DlnaServer.Host.Indexing
                         }
                     }
 
-                    tally.DirectoriesToDelete.Add(indexed.PublicId);
+                    tally.AddDirectory(indexed.PublicId);
                     hasMissing = true;
                 }
 
@@ -959,7 +959,7 @@ namespace DlnaServer.Host.Indexing
                 }
 
                 var group = DescribeRemovalGroup(tally);
-                var fileRowsToDelete = tally.FilesToDelete.Count + tally.CascadedRows;
+                var fileRowsToDelete = tally.FilesToDeleteCount + tally.CascadedRows;
 
                 if (!IsOverRemovalLimit(rowsToDelete, tally.IndexedRows))
                 {
@@ -968,7 +968,7 @@ namespace DlnaServer.Host.Indexing
                         rowsToDelete,
                         tally.IndexedRows,
                         fileRowsToDelete,
-                        tally.DirectoriesToDelete.Count);
+                        tally.DirectoriesToDeleteCount);
                     continue;
                 }
 
@@ -987,7 +987,7 @@ namespace DlnaServer.Host.Indexing
                         rowsToDelete,
                         tally.IndexedRows,
                         fileRowsToDelete,
-                        tally.DirectoriesToDelete.Count);
+                        tally.DirectoriesToDeleteCount);
                 }
                 else
                 {
@@ -996,7 +996,7 @@ namespace DlnaServer.Host.Indexing
                         rowsToDelete,
                         tally.IndexedRows,
                         fileRowsToDelete,
-                        tally.DirectoriesToDelete.Count);
+                        tally.DirectoriesToDeleteCount);
                 }
             }
 
@@ -1048,9 +1048,7 @@ namespace DlnaServer.Host.Indexing
                     continue;
                 }
 
-                var files = tallies[groupIndex].FilesToDelete;
-
-                for (var start = 0; start < files.Count; start += BatchSize)
+                foreach (var chunk in tallies[groupIndex].FileChunks)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
@@ -1060,7 +1058,7 @@ namespace DlnaServer.Host.Indexing
                     }
 
                     var (deleted, abandonedThumbnailPaths) = await _files.RemoveByPublicIdsAsync(
-                        files.GetRange(start, Math.Min(BatchSize, files.Count - start)),
+                        chunk,
                         cancellationToken);
 
                     filesRemoved += deleted;
@@ -1082,9 +1080,7 @@ namespace DlnaServer.Host.Indexing
                     continue;
                 }
 
-                var directories = tallies[groupIndex].DirectoriesToDelete;
-
-                for (var start = 0; start < directories.Count; start += BatchSize)
+                foreach (var chunk in tallies[groupIndex].DirectoryChunks)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
@@ -1094,7 +1090,7 @@ namespace DlnaServer.Host.Indexing
                     }
 
                     directoriesRemoved += await _directories.RemoveByPublicIdsAsync(
-                        directories.GetRange(start, Math.Min(BatchSize, directories.Count - start)),
+                        chunk,
                         cancellationToken);
                 }
             }
@@ -1653,12 +1649,15 @@ namespace DlnaServer.Host.Indexing
         /// source folder covers - and how big that group is.
         /// </summary>
         /// <remarks>
-        /// Rows, not cascade results: a gone file counts once in <see cref="FilesToDelete"/>, a gone folder once
-        /// in <see cref="DirectoriesToDelete"/>, and the files under a gone folder are found gone by the file
+        /// Rows, not cascade results: a gone file counts once in <see cref="FilesToDeleteCount"/>, a gone folder
+        /// once in <see cref="DirectoriesToDeleteCount"/>, and the files under a gone folder are found gone by the file
         /// walk on their own. The one exception is <see cref="CascadedRows"/>. Identifiers only, never
-        /// paths: a whole 25,000-row library is about 400 KB of them.
+        /// paths: a whole 25,000-row library is about 400 KB of them. They are kept in chunks of
+        /// <see cref="BatchSize"/> so no array reaches the 85,000 bytes of the Large Object Heap: a flat
+        /// <see cref="List{T}"/> of them gets there at its 4,097th id, and a held-back group is collected
+        /// again on every pass. Each chunk is one delete batch. <c>internal</c> for the capacity test.
         /// </remarks>
-        private sealed class RemovalTally
+        internal sealed class RemovalTally
         {
             public RemovalTally(string? sourceFolder)
             {
@@ -1675,9 +1674,13 @@ namespace DlnaServer.Host.Indexing
             /// </summary>
             public int IndexedRows { get; set; }
 
-            public List<Guid> FilesToDelete { get; } = [];
+            public List<List<Guid>> FileChunks { get; } = [];
 
-            public List<Guid> DirectoriesToDelete { get; } = [];
+            public List<List<Guid>> DirectoryChunks { get; } = [];
+
+            public int FilesToDeleteCount { get; private set; }
+
+            public int DirectoriesToDeleteCount { get; private set; }
 
             /// <summary>
             /// File rows that are still on disc but go anyway, by cascade, with a folder that configuration
@@ -1687,7 +1690,31 @@ namespace DlnaServer.Host.Indexing
 
             public bool IsHeldBack { get; set; }
 
-            public int RowsToDelete => FilesToDelete.Count + DirectoriesToDelete.Count + CascadedRows;
+            public int RowsToDelete => FilesToDeleteCount + DirectoriesToDeleteCount + CascadedRows;
+
+            public void AddFile(Guid publicId)
+            {
+                Append(FileChunks, publicId);
+                FilesToDeleteCount++;
+            }
+
+            public void AddDirectory(Guid publicId)
+            {
+                Append(DirectoryChunks, publicId);
+                DirectoriesToDeleteCount++;
+            }
+
+            private static void Append(
+                List<List<Guid>> chunks,
+                Guid publicId)
+            {
+                if (chunks.Count == 0 || chunks[^1].Count == BatchSize)
+                {
+                    chunks.Add(new List<Guid>(BatchSize));
+                }
+
+                chunks[^1].Add(publicId);
+            }
         }
     }
 }

@@ -1762,6 +1762,78 @@ namespace DlnaServer.IntegrationTests
                 "because the scan that used the override must also have disarmed it");
         }
 
+        /// <summary>
+        /// 1,201 files are three delete batches - 500, 500 and 201 - so this is the only test that runs the
+        /// delete loop past its first chunk. One file stays, because an emptied root removes nothing.
+        /// </summary>
+        [Test]
+        public async Task IndexAsync_WhenTheOverrideLetsMoreThanOneBatchGo_RemovesEveryFile()
+        {
+            // Arrange
+            CreateFiles(relativeFolder: "gone", count: 1_201);
+            CreateFiles(relativeFolder: "keep", count: 1);
+            _ = await IndexAsync();
+
+            Directory.Delete(Path.Combine(_mediaRoot, "gone"), recursive: true);
+            _deletionOverride.Arm();
+
+            // Act
+            var result = await IndexAsync();
+
+            // Assert
+            result.FilesRemoved.Should().Be(1_201,
+                "because every chunk of the tally is deleted, the last partial one included");
+            result.DirectoriesRemoved.Should().Be(1,
+                "because the folder went with its files");
+            result.TotalFiles.Should().Be(1,
+                "because only the kept file may survive a removal the operator let through");
+        }
+
+        /// <summary>
+        /// A whole 25,500-file root's worth of ids: the most one held-back group collects, again on every pass,
+        /// until the operator arms the override.
+        /// </summary>
+        [Test]
+        public void RemovalTally_WhenItHoldsALibrarysWorthOfIds_KeepsEveryChunkOffTheLargeObjectHeap()
+        {
+            // Arrange
+            const int idCount = 25_500;
+            const int guidSize = 16;
+            const int largeObjectHeapThreshold = 85_000;
+            var tally = new LibraryIndexer.RemovalTally(sourceFolder: null);
+            var fileIds = new List<Guid>(idCount);
+            var directoryIds = new List<Guid>(idCount);
+
+            for (var index = 0; index < idCount; index++)
+            {
+                fileIds.Add(Guid.NewGuid());
+                directoryIds.Add(Guid.NewGuid());
+            }
+
+            // Act
+            for (var index = 0; index < idCount; index++)
+            {
+                tally.AddFile(fileIds[index]);
+                tally.AddDirectory(directoryIds[index]);
+            }
+
+            // Assert
+            tally.FileChunks.Concat(tally.DirectoryChunks)
+                .Should().OnlyContain(static chunk => chunk.Capacity * guidSize < largeObjectHeapThreshold,
+                    "because a backing array of 85,000 bytes or more is allocated on the Large Object Heap");
+            tally.FileChunks.Concat(tally.DirectoryChunks)
+                .Should().OnlyContain(static chunk => chunk.Count == 500,
+                    "because each chunk is one delete batch of 500, and 25,500 ids fill 51 of them exactly");
+            tally.FilesToDeleteCount.Should().Be(idCount,
+                "because the count is what the removal limit judges, so it must match the ids collected");
+            tally.DirectoriesToDeleteCount.Should().Be(idCount,
+                "because the count is what the removal limit judges, so it must match the ids collected");
+            tally.FileChunks.SelectMany(static chunk => chunk).Should().Equal(fileIds,
+                "because the deletes must be the same ids, in the order the walk collected them");
+            tally.DirectoryChunks.SelectMany(static chunk => chunk).Should().Equal(directoryIds,
+                "because the deletes must be the same ids, in the order the walk collected them");
+        }
+
         [Test]
         public async Task IndexAsync_WhenNothingWouldTrip_StillConsumesTheOverride()
         {
