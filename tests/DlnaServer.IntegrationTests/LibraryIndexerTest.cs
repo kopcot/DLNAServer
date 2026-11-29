@@ -23,7 +23,7 @@ namespace DlnaServer.IntegrationTests
     [TestFixture]
     internal sealed class LibraryIndexerTest
     {
-        // LibraryIndexer's EventIds the breaker tests assert, named so a failing assert says which event.
+        // LibraryIndexer's EventIds the removal-limit tests assert, named so a failing assert says which event.
         private const int AbsenceUnknownEventId = 8;
         private const int RemovalHeldBackEventId = 16;
         private const int OverrideUnusedEventId = 18;
@@ -31,6 +31,7 @@ namespace DlnaServer.IntegrationTests
         private const int UncoveredRemovalHeldBackEventId = 20;
         private const int OverrideSpentUnusedEventId = 22;
         private const int OverrideCutShortEventId = 24;
+        private const int OverrideStoppedByFailureEventId = 25;
 
         // MediaDirectoryRepository's: a source-folder listing left out a folder no longer configured.
         private const int UnconfiguredSourceRootsSkippedEventId = 1;
@@ -39,8 +40,8 @@ namespace DlnaServer.IntegrationTests
         private string _databasePath = null!;
         private ServiceProvider _provider = null!;
 
-        // One override and one log recorder per test, shared by the fixture's provider and both IndexAsync
-        // helpers. CreateProvider and the inline providers of older tests keep their own and never arm one.
+        // One override and one log recorder per test, shared by the fixture's provider, CreateProvider and both
+        // IndexAsync helpers. The inline providers of older tests keep their own override and never arm one.
         private DeletionBreakerOverride _deletionOverride = null!;
         private RecordingLoggerProvider _logs = null!;
 
@@ -108,7 +109,7 @@ namespace DlnaServer.IntegrationTests
             result.TotalDirectories.Should().Be(3,
                 "because the source root plus 'movies' and 'movies/action' are all browsable containers");
 
-            var directories = await Directories().GetSourceRootsAsync(CancellationToken.None);
+            var directories = await Directories().GetSourceRootsAsync(cancellationToken: CancellationToken.None);
             directories.Should().ContainSingle("because exactly one source folder is configured");
         }
 
@@ -212,7 +213,7 @@ namespace DlnaServer.IntegrationTests
             _ = await IndexAsync();
 
             // Assert
-            var root = (await Directories().GetSourceRootsAsync(CancellationToken.None)).Single();
+            var root = (await Directories().GetSourceRootsAsync(cancellationToken: CancellationToken.None)).Single();
             var children = await Directories().GetChildrenPageAsync(
                 parentPublicId: root.PublicId,
                 skip: 0,
@@ -586,7 +587,7 @@ namespace DlnaServer.IntegrationTests
 
             // Assert
             var directories = scope.ServiceProvider.GetRequiredService<IMediaDirectoryRepository>();
-            var roots = await directories.GetSourceRootsAsync(CancellationToken.None);
+            var roots = await directories.GetSourceRootsAsync(cancellationToken: CancellationToken.None);
 
             roots.Select(static d => d.Name).Should().BeEquivalentTo(["Anime", "Screenshots"],
                 "because the configured folders are the library's top level, whether or not they were "
@@ -2137,6 +2138,38 @@ namespace DlnaServer.IntegrationTests
         }
 
         /// <summary>
+        /// The same spent override when a failure, not a halt, stops the removal part-way: the log still says
+        /// the override is gone, and the failure still ends the pass.
+        /// </summary>
+        /// <remarks>
+        /// The checker answers for the gate, the file page and the folder page, then throws on the re-check
+        /// before the first delete chunk.
+        /// </remarks>
+        [Test]
+        public async Task IndexAsync_WhenAFailureStopsARemovalTheOverrideLetThrough_SaysItIsSpent()
+        {
+            // Arrange
+            CreateFiles(relativeFolder: "keep", count: 60);
+            CreateFiles(relativeFolder: "gone", count: 250);
+            _ = await IndexAsync();
+
+            Directory.Delete(Path.Combine(_mediaRoot, "gone"), recursive: true);
+            _deletionOverride.Arm();
+
+            // Act
+            var act = () => IndexWithCheckerAsync(checker: new LaterFailingSourceFolderChecker(answeredChecks: 3));
+
+            // Assert
+            await act.Should().ThrowAsync<IOException>(
+                "because the failure still ends the pass - it is only logged on its way out");
+            _deletionOverride.TryConsume().Should().BeFalse(
+                "because a failure does not re-arm the override either - the same fail-closed choice as a halt");
+            _logs.Entries.Where(static entry => entry.EventId.Id == OverrideStoppedByFailureEventId && entry.Level == LogLevel.Warning)
+                .Should().ContainSingle(
+                    "because the operator has to be told the override is gone and the removal unfinished");
+        }
+
+        /// <summary>
         /// A source folder taken out of the settings stays indexed while its removal is held back, but it
         /// leaves the source-folder listing as soon as the settings change - before any scan, and while
         /// every scan is stopped early - and comes back as soon as it is configured again.
@@ -2328,7 +2361,7 @@ namespace DlnaServer.IntegrationTests
         /// exemption keeps its row: the scanner no longer offers it and it is not definitely absent.
         /// </remarks>
         [Test]
-        public async Task IndexAsync_WhenTheBreakerTrips_DoesNotPruneAnEmptiedFolderInThatRoot()
+        public async Task IndexAsync_WhenRemovalsAreHeldBack_DoesNotPruneAnEmptiedFolderInThatRoot()
         {
             // Arrange
             CreateFiles(relativeFolder: "keep", count: 60);
@@ -2728,7 +2761,7 @@ namespace DlnaServer.IntegrationTests
             _ = services.AddSingleton<ISourceFolderChecker, SourceFolderChecker>();
             _ = services.AddSingleton<IServedFileCache, NoOpServedFileCache>();
             _ = services.AddSingleton<ILibraryIndexLock, LibraryIndexLock>();
-            _ = services.AddSingleton<IDeletionBreakerOverride, DeletionBreakerOverride>();
+            _ = services.AddSingleton<IDeletionBreakerOverride>(_deletionOverride);
             _ = services.AddSingleton(monitor);
 
             return services.BuildServiceProvider();

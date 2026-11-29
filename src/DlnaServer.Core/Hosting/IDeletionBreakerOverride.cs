@@ -4,9 +4,10 @@ namespace DlnaServer.Core.Hosting
     /// Lets the next library scan remove past the removal limit, once.
     /// </summary>
     /// <remarks>
-    /// Reconciliation holds back a scan's removals under a source folder when they would take more than a
-    /// quarter of its indexed rows and at least 200 of them, because that shape is far more often a
-    /// failed mount than a real deletion. When the files really are gone, this is how an operator says so.
+    /// Reconciliation holds back a scan's removals under a source folder - or among the rows outside every
+    /// source folder, which count as one more group - when they would take more than a quarter of that
+    /// group's indexed rows and at least 200 of them, because that shape is far more often a failed mount,
+    /// or a source folder taken out of the settings, than a real deletion. When the files really are gone, this is how an operator says so.
     /// <para>
     /// One-shot and in memory only: a restart disarms it. The next scan to START after it was armed takes
     /// it, whatever that scan then finds: one stopped before the removal check - a source folder unusable,

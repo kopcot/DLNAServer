@@ -120,11 +120,13 @@ namespace DlnaServer.Host.Indexing
         /// </remarks>
         private async Task<LibraryIndexResult> IndexUnderGateAsync(CancellationToken cancellationToken)
         {
-            var isOverrideArmed = _deletionOverride.TryConsume();
-            var isOverrideDecided = false;
+            var isOverrideTaken = _deletionOverride.TryConsume();
+            var isOverrideChecked = false;
+
+            // Completes EventId 22's "used up by a scan that {Reason}"; the stops below replace it.
             var overrideStopReason = "was cancelled or failed";
 
-            if (isOverrideArmed)
+            if (isOverrideTaken)
             {
                 LogOverrideTaken();
             }
@@ -200,13 +202,22 @@ namespace DlnaServer.Host.Indexing
                     else
                     {
                         // Both walks are done, so every group's whole removal is known before any of it happens.
-                        var isOverrideUsed = HoldBackRemovalsOverTheLimit(tallies, isOverrideArmed);
-                        isOverrideDecided = true;
+                        var isOverrideUsed = HoldBackRemovalsOverTheLimit(tallies, isOverrideTaken);
+                        isOverrideChecked = true;
 
-                        (removedFiles, removedDirectories, isHalted) = await RemoveCollectedAsync(
-                            scanOptions.SourceFolders,
-                            tallies,
-                            cancellationToken);
+                        try
+                        {
+                            (removedFiles, removedDirectories, isHalted) = await RemoveCollectedAsync(
+                                scanOptions.SourceFolders,
+                                tallies,
+                                cancellationToken);
+                        }
+                        catch (Exception exception) when (isOverrideUsed)
+                        {
+                            // Spent and not re-armed, as on a halt below - but without this nothing says so.
+                            LogOverrideStoppedByFailure(exception);
+                            throw;
+                        }
 
                         // Spent, not re-armed - the fail-closed choice - but the operator has to know to arm it again.
                         if (isHalted && isOverrideUsed)
@@ -275,7 +286,7 @@ namespace DlnaServer.Host.Indexing
             }
             finally
             {
-                if (isOverrideArmed && !isOverrideDecided)
+                if (isOverrideTaken && !isOverrideChecked)
                 {
                     LogOverrideSpentUnused(overrideStopReason);
                 }
@@ -933,7 +944,7 @@ namespace DlnaServer.Host.Indexing
         /// <returns><see langword="true"/> when the override let at least one group past the limit.</returns>
         private bool HoldBackRemovalsOverTheLimit(
             RemovalTally[] tallies,
-            bool isOverrideArmed)
+            bool isOverrideTaken)
         {
             var isOverrideUsed = false;
 
@@ -948,7 +959,7 @@ namespace DlnaServer.Host.Indexing
                 }
 
                 var group = DescribeRemovalGroup(tally);
-                var filesToDelete = tally.FilesToDelete.Count + tally.CascadedRows;
+                var fileRowsToDelete = tally.FilesToDelete.Count + tally.CascadedRows;
 
                 if (!IsOverRemovalLimit(rowsToDelete, tally.IndexedRows))
                 {
@@ -956,12 +967,12 @@ namespace DlnaServer.Host.Indexing
                         group,
                         rowsToDelete,
                         tally.IndexedRows,
-                        filesToDelete,
+                        fileRowsToDelete,
                         tally.DirectoriesToDelete.Count);
                     continue;
                 }
 
-                if (isOverrideArmed)
+                if (isOverrideTaken)
                 {
                     isOverrideUsed = true;
                     LogRemovalOverridden(group, rowsToDelete, tally.IndexedRows);
@@ -975,7 +986,7 @@ namespace DlnaServer.Host.Indexing
                     LogUncoveredRemovalHeldBack(
                         rowsToDelete,
                         tally.IndexedRows,
-                        filesToDelete,
+                        fileRowsToDelete,
                         tally.DirectoriesToDelete.Count);
                 }
                 else
@@ -984,12 +995,12 @@ namespace DlnaServer.Host.Indexing
                         tally.SourceFolder,
                         rowsToDelete,
                         tally.IndexedRows,
-                        filesToDelete,
+                        fileRowsToDelete,
                         tally.DirectoriesToDelete.Count);
                 }
             }
 
-            if (isOverrideArmed && !isOverrideUsed)
+            if (isOverrideTaken && !isOverrideUsed)
             {
                 LogOverrideUnused();
             }
@@ -1030,14 +1041,14 @@ namespace DlnaServer.Host.Indexing
             var filesRemoved = 0;
             var directoriesRemoved = 0;
 
-            for (var group = 0; group < tallies.Length; group++)
+            for (var groupIndex = 0; groupIndex < tallies.Length; groupIndex++)
             {
-                if (tallies[group].IsHeldBack)
+                if (tallies[groupIndex].IsHeldBack)
                 {
                     continue;
                 }
 
-                var files = tallies[group].FilesToDelete;
+                var files = tallies[groupIndex].FilesToDelete;
 
                 for (var start = 0; start < files.Count; start += BatchSize)
                 {
@@ -1064,14 +1075,14 @@ namespace DlnaServer.Host.Indexing
                 }
             }
 
-            for (var group = 0; group < tallies.Length; group++)
+            for (var groupIndex = 0; groupIndex < tallies.Length; groupIndex++)
             {
-                if (tallies[group].IsHeldBack)
+                if (tallies[groupIndex].IsHeldBack)
                 {
                     continue;
                 }
 
-                var directories = tallies[group].DirectoriesToDelete;
+                var directories = tallies[groupIndex].DirectoriesToDelete;
 
                 for (var start = 0; start < directories.Count; start += BatchSize)
                 {

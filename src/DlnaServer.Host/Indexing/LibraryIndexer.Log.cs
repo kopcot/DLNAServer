@@ -227,5 +227,16 @@ namespace DlnaServer.Host.Indexing
         private partial void LogOverrideCutShort(
             int filesRemoved,
             int foldersRemoved);
+
+        /// <summary>
+        /// Warning, as <see cref="LogOverrideCutShort"/>: the same spent override, stopped by a cancellation or a
+        /// failure rather than a halt, so how much was removed is not known here.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 25,
+            Level = LogLevel.Warning,
+            Message = "The removal the one-time override let past the removal limit was stopped part-way by a "
+                + "cancellation or a failure. The override is used up; arm it again if the rest really is gone")]
+        private partial void LogOverrideStoppedByFailure(Exception exception);
     }
 }

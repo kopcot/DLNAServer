@@ -103,10 +103,10 @@ namespace DlnaServer.IntegrationTests
             }
 
             using var scope = _provider.CreateScope();
-            _ = await scope.ServiceProvider.GetRequiredService<ILibraryIndexer>().IndexAsync(CancellationToken.None);
+            _ = await scope.ServiceProvider.GetRequiredService<ILibraryIndexer>().IndexAsync(cancellationToken: CancellationToken.None);
 
             var directories = scope.ServiceProvider.GetRequiredService<IMediaDirectoryRepository>();
-            var root = (await directories.GetSourceRootsAsync(CancellationToken.None)).Single();
+            var root = (await directories.GetSourceRootsAsync(cancellationToken: CancellationToken.None)).Single();
             var counting = new CountingOptionsMonitor(_options);
             var service = new ContentDirectoryService(
                 directories,
@@ -159,7 +159,7 @@ namespace DlnaServer.IntegrationTests
             CreateFile("a.mkv");
 
             using var scope = _provider.CreateScope();
-            _ = await scope.ServiceProvider.GetRequiredService<ILibraryIndexer>().IndexAsync(CancellationToken.None);
+            _ = await scope.ServiceProvider.GetRequiredService<ILibraryIndexer>().IndexAsync(cancellationToken: CancellationToken.None);
 
             var service = new ContentDirectoryService(
                 scope.ServiceProvider.GetRequiredService<IMediaDirectoryRepository>(),

@@ -184,7 +184,7 @@ namespace DlnaServer.UnitTests.Persistence
             await AddMediaAsync(context, movies, photos);
 
             // Act
-            var actual = await repository.GetSourceRootsAsync(CancellationToken.None);
+            var actual = await repository.GetSourceRootsAsync(cancellationToken: CancellationToken.None);
 
             // Assert
             actual.Select(static d => d.Name).Should().Equal(["media", "photos"],
@@ -643,7 +643,7 @@ namespace DlnaServer.UnitTests.Persistence
             await AddMediaAsync(context, root, films);
 
             // Act
-            var sourceRoots = await repository.GetSourceRootsAsync(CancellationToken.None);
+            var sourceRoots = await repository.GetSourceRootsAsync(cancellationToken: CancellationToken.None);
             var children = await repository.GetChildrenPageAsync(
                 parentPublicId: roots[0].PublicId,
                 skip: 0,
@@ -688,13 +688,13 @@ namespace DlnaServer.UnitTests.Persistence
             await AddMediaAsync(context, media, old);
 
             // Act
-            var listedWhileNotConfigured = await repository.GetSourceRootsAsync(CancellationToken.None);
+            var listedWhileNotConfigured = await repository.GetSourceRootsAsync(cancellationToken: CancellationToken.None);
             var lookedUp = await repository.GetByPublicIdAsync(
                 publicId: oldPublicId,
                 cancellationToken: CancellationToken.None);
 
             options.Library.SourceFolders = [media, old];
-            var listedAgain = await repository.GetSourceRootsAsync(CancellationToken.None);
+            var listedAgain = await repository.GetSourceRootsAsync(cancellationToken: CancellationToken.None);
 
             // Assert
             listedWhileNotConfigured.Select(static d => d.Name).Should().Equal(["media"],
@@ -730,7 +730,7 @@ namespace DlnaServer.UnitTests.Persistence
             await AddMediaAsync(context, applicationFolder, kept);
 
             // Act
-            var listed = await repository.GetSourceRootsAsync(CancellationToken.None);
+            var listed = await repository.GetSourceRootsAsync(cancellationToken: CancellationToken.None);
 
             // Assert
             listed.Select(static d => d.FullPath).Should().Equal([applicationFolder],
@@ -763,7 +763,7 @@ namespace DlnaServer.UnitTests.Persistence
             await AddMediaAsync(context, films, sibling);
 
             // Act
-            var listed = await repository.GetSourceRootsAsync(CancellationToken.None);
+            var listed = await repository.GetSourceRootsAsync(cancellationToken: CancellationToken.None);
 
             // Assert
             listed.Select(static d => d.Name).Should().Equal(["films"],
