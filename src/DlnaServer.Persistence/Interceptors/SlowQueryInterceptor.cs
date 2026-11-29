@@ -67,6 +67,21 @@ namespace DlnaServer.Persistence.Interceptors
             return base.NonQueryExecuted(command, eventData, result);
         }
 
+        // ExecuteUpdateAsync, ExecuteDeleteAsync and ExecuteSqlRawAsync all finish here, not in
+        // ReaderExecutedAsync, so without this override a slow bulk statement was never logged.
+        public override ValueTask<int> NonQueryExecutedAsync(
+            DbCommand command,
+            CommandExecutedEventData eventData,
+            int result,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(eventData);
+
+            Report(eventData);
+
+            return base.NonQueryExecutedAsync(command, eventData, result, cancellationToken);
+        }
+
         private void Report(CommandExecutedEventData eventData)
         {
             var thresholdMilliseconds = _options.CurrentValue.Database.SlowQueryThresholdInMilliseconds;
