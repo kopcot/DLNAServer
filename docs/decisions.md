@@ -1528,14 +1528,13 @@ Each says why, so none of it is re-derived as a fresh discovery.
 - **No television has seen a retyped file's DIDL-Lite.** Retyping rewrites `upnp:class` and
   `res@protocolInfo` together, which is the exact class of change that once hid a library from an LG.
   "VLC is not a test" applies. This is the largest residual risk on the whole feature.
-- **The `(IsExcludedFromCache, FullPath)` index question belongs to W9, and wants a PARTIAL index.**
+- **The `(IsExcludedFromCache, FullPath)` index question was raised beside W9, outlived it, and wants a PARTIAL index.**
   The *Kept in memory* search in its headline direction (`= 1`, list the barred files) walks the whole
   `FullPath` index - ~25,000 row operations, 30-150 ms warm, seconds cold. Because the predicate is rare,
   the right shape is `HasFilter("IsExcludedFromCache = 1")` over `FullPath`, not a plain composite: it
   holds a handful of rows and costs nothing in write amplification during a first fill. Decide it with
-  the two `EXPLAIN QUERY PLAN` statements W9 already requires rather than adding schema blind. Adding a
+  an `EXPLAIN QUERY PLAN` of that search on a real database rather than adding schema blind; closing W9 on 2026-11-29 (6zq) did not decide it. Adding a
   migration is safe - see the next item.
-  W9 was closed on 2026-11-29 (6zq) without deciding this one; it stays open on its own and wants its own plan.
 - **A third migration applies cleanly; the docs used to imply otherwise.** `DatabaseInitializer` only
   takes the move-aside-and-rebuild path on `SQLITE_CORRUPT`/`SQLITE_NOTADB` (`IsCorruption`). A
   post-squash NAS database gets an ordinary `MigrateAsync` - no data loss, no `PublicId` regeneration, no
@@ -1582,7 +1581,7 @@ that sat in this list was fixed the same day - section 6h.
   `Id`s first and then filters `SubtitleFiles` on `MediaFileId`, which its unique index leads with, so no
   join order can make it scan.
 
-- ~~**W9. The two `Language` indexes may be dead weight. A MEASUREMENT.**~~ **Closed 2026-11-29 (history section 6zq): both dropped by the migration `DropLanguageIndexes`, the fourth on top of `20260908162737_InitialSchema`.** The plans were read on a throwaway database built from the migrations and filled with synthetic data (25,000 files, 37,891 audio and 18,570 subtitle tracks), not on a real one, which this item asked for; the maintainer approved the drop on that evidence. SQLite named the indexes in one production query only, `GetLanguagesAsync`, and it ran slower with them - audio 110.7 against 27.3 ms, subtitles 55.1 against 32.6 ms - because it walked every language and looked each stream's file up at random. Both language filters in `SearchAsync` correlate on `MediaFileId` and had the same plan with or without them, as the static analysis of the squash pass had said. The only shape that used an index to advantage was this item's first statement, which leaves out the hidden-folder filter every production listing carries. The numbers are in [performance.md](performance.md) under "Database queries".
+- ~~**W9. The two `Language` indexes may be dead weight. A MEASUREMENT.**~~ **Closed 2026-11-29 (history section 6zq): both dropped by the migration `DropLanguageIndexes`, the fourth on top of `20260908162737_InitialSchema`.** The plans were read on a throwaway database built from the migrations and filled with synthetic data (25,000 files, 37,891 audio and 18,570 subtitle tracks), not on a real one, which this item asked for; the maintainer approved the drop on that evidence. SQLite named the indexes in one production query only, `GetLanguagesAsync`, and it ran slower with them - audio 110.7 against 27.3 ms, subtitles 55.1 against 32.6 ms - because it walked every language and looked each stream's file up at random. Both language filters in `SearchAsync` correlate on `MediaFileId` and had the same plan with or without them, as the static analysis of the squash pass had said. The only shape that used an index to advantage was this item's own first statement, `SELECT DISTINCT a.Language FROM Files f JOIN AudioStreams a ON a.MediaFileId = f.Id WHERE a.Language IS NOT NULL` (15.7 against 74.9 ms with 90 % of the languages NULL), which leaves out the hidden-folder filter every production listing carries. The numbers are in [performance.md](performance.md) under "Database queries".
 
 **Owed from section 6n (uploading), 2026-09-15:**
 
@@ -1709,7 +1708,7 @@ This file is written to be the only context needed. Work through it in order.
    If the build fails with `CS1504` or file locks, see section 7 "Tooling traps" first.
 4. **Read [docs/ADR/](ADR/README.md) and section 7b, then "Where things stand" at the end of this section.** The milestones are no
    longer the whole picture: the server is deployed and running, and as of 2026-09-08 the review
-   backlog is closed apart from W9 and the four items section 6i records as deliberately not applied.
+   backlog is closed apart from W9 (since closed, section 6zq) and the four items section 6i records as deliberately not applied.
    **Section 6s is the newest work and none of 6n onwards is deployed.** What is left needs a television, a quiet
    server, a database or the application actually running - so
    check first whether the tree has been deployed since 2026-09-08 (**it had not been** when that work
