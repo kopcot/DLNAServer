@@ -133,7 +133,10 @@ namespace DlnaServer.Persistence.Repositories
                         FileModifiedUtc = f.FileModifiedUtc,
                         CreatedUtc = f.CreatedUtc,
                         IsExcludedFromCache = f.IsExcludedFromCache,
-                        HasSubtitleTracks = f.Subtitles.Count != 0,
+                        // CA1860 is an in-memory rule: in SQL, Any() is one EXISTS where Count != 0 becomes two COUNT subqueries.
+#pragma warning disable CA1860
+                        HasSubtitleTracks = f.Subtitles.Any(),
+#pragma warning restore CA1860
                         HasSubtitleFiles = f.SubtitleFiles.Any(static s => s.Source != SubtitleSource.Removed),
                         ContentStamp = f.ContentStamp,
                         MetadataStamp = f.MetadataStamp,
@@ -1435,7 +1438,10 @@ namespace DlnaServer.Persistence.Repositories
                 FileModifiedUtc = f.FileModifiedUtc,
                 CreatedUtc = f.CreatedUtc,
                 IsExcludedFromCache = f.IsExcludedFromCache,
-                HasSubtitleTracks = f.Subtitles.Count != 0,
+                // CA1860 is an in-memory rule: in SQL, Any() is one EXISTS where Count != 0 becomes two COUNT subqueries.
+#pragma warning disable CA1860
+                HasSubtitleTracks = f.Subtitles.Any(),
+#pragma warning restore CA1860
                 HasSubtitleFiles = f.SubtitleFiles.Any(static s => s.Source != SubtitleSource.Removed),
                 ContentStamp = f.ContentStamp,
                 MetadataStamp = f.MetadataStamp,
@@ -1865,7 +1871,10 @@ namespace DlnaServer.Persistence.Repositories
                     FileModifiedUtc = f.FileModifiedUtc,
                     CreatedUtc = f.CreatedUtc,
                     IsExcludedFromCache = f.IsExcludedFromCache,
-                    HasSubtitleTracks = f.Subtitles.Count != 0,
+                    // CA1860 is an in-memory rule: in SQL, Any() is one EXISTS where Count != 0 becomes two COUNT subqueries.
+#pragma warning disable CA1860
+                    HasSubtitleTracks = f.Subtitles.Any(),
+#pragma warning restore CA1860
                     HasSubtitleFiles = f.SubtitleFiles.Any(static s => s.Source != SubtitleSource.Removed),
                     ContentStamp = f.ContentStamp,
                     MetadataStamp = f.MetadataStamp,
