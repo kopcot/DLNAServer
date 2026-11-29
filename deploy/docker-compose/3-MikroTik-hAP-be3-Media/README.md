@@ -4,8 +4,10 @@ The server on the [hAP be3 Media](https://mikrotik.com/product/hap_be3_media) ro
 USB disk: an IPQ-5322 (ARM64, 4 cores), 2 GB of RAM, 512 MB of NAND and 3 USB 3.0 ports, running
 RouterOS 7 with the `container` package.
 
-> **Not yet run on the device.** `dlna-server.rsc` is written against MikroTik's
-> [Container documentation](https://help.mikrotik.com/docs/display/ROS/Container) as of 2026-10-01. The
+> **Not yet run on the device.** `dlna-server.rsc` is written against MikroTik's Container documentation as
+> of 2026-10-01, then on help.mikrotik.com and now the [Container](https://manual.mikrotik.com/docs/containers/)
+> page of the RouterOS manual, against which `envlists`, `restart-policy` and the existence of `repull` were
+> checked for RouterOS 7.26 on 2026-11-29. The
 > image itself is verified on ARM64; the RouterOS side is not. Expect to adjust names and addresses.
 
 **There is no docker-compose here.** RouterOS runs containers but not compose, and it cannot build an
@@ -61,9 +63,11 @@ Wait until the container's status is `stopped` (pulled and extracted), then star
 Admin pages: `http://192.168.88.2:26853`. Televisions find the server on their own. The first scan of a
 large library takes a while on this CPU.
 
+**If the import stops at the `/container/add` line**, the likely cause is a property your RouterOS does not know. The script uses two spellings from the RouterOS 7.26 [container reference](https://manual.mikrotik.com/docs/cli-reference/container/), which names no version for either: `restart-policy=on-failure`, and `envlists=dlna` for the env list, which the [earlier Container page](https://help.mikrotik.com/docs/display/ROS/Container) this script was first written against spells `envlist`. Delete `restart-policy=on-failure` from that line, change `envlists` to `envlist`, or both - an older router may need both - and import again; everything added before the error is skipped. Without `restart-policy` the container is not started again after a crash - see the next section. That earlier page names an `auto-restart-interval` property for restarting a failed container instead; the script does not use it, and like the rest of this folder it has not been tried on the device.
+
 ## After a crash or a router reboot
 
-`start-on-boot=yes` starts the container again when the router starts. A container that stops on its own while the router keeps running stays stopped until you start it: the script sets no restart policy. The current manual lists a `restart-policy` property, but not the RouterOS version that brings it, so the script does not use it.
+`start-on-boot=yes` starts the container again when the router starts. `restart-policy=on-failure` starts it again when it exits with a non-zero code while the router keeps running - the [container reference](https://manual.mikrotik.com/docs/cli-reference/container/) for RouterOS 7.26 lists `no` (the default), `on-failure` and `always`, and names no RouterOS version that brings the property. `restart-max-count` and `restart-interval` are left at their defaults, which the reference gives as `0` and `0s` without saying what `0` means - no restart at all, or no limit. So after the first crash, check that `/container/print` shows `restart-count` above 0 and the container running again; if it stays stopped, start it by hand as below. A container that exits cleanly, or one on a router whose import had to drop `restart-policy`, stays stopped until you start it. A container added by an earlier version of the script has no restart policy either, and a re-import skips it. The re-import under *Updating* adds it back with one - a repull keeps the entry as it is, without one - or `/container/set dlna-server restart-policy=on-failure` sets it now, which restarts a running container, as any `set` on one does.
 
 ```
 /container/print
@@ -101,7 +105,18 @@ Keep the admin port on the LAN - the server has no login - and keep uploads off.
 
 ## Updating
 
-The script is safe to import again: each entry it adds is looked for first and skipped when it exists, so a re-import adds only what is missing - which also means an import that stopped halfway, on a wrong bridge or disk name say, can be corrected and run again. `/container/config/set` is the exception: it sets `tmpdir` and `memory-high` to the script's values on every import. That makes a re-import the update path. Stop the container, wait until `/container/print` shows `stopped` - the stop can return before the container has stopped - then remove it and import the script again, which adds the container back with a new pull of whatever `latest` is now and skips everything else:
+**To pull a new `latest` and keep the container as it is** - every property changed by hand on the router included - repull it:
+
+```
+/container/stop dlna-server
+/container/print
+/container/repull dlna-server
+/container/print
+```
+
+Start it once `/container/print` shows `stopped` again. The [Container](https://manual.mikrotik.com/docs/containers/) page lists `repull` as "download and extract the image again", and its [CLI reference](https://manual.mikrotik.com/docs/cli-reference/container/repull/) adds no description; the manual names no RouterOS version that brings it - the earlier Container page lists it too, as "Re-pulls/extracts the container image" - and does not say whether the container must be stopped first, so it is stopped above to be safe. That repull keeps the container's properties is inferred, not documented: it re-downloads the image and does not remove the entry. The reference lists no item argument for it either; the name is passed as it is to `start` and `stop`. A router that rejects the command, or a container that comes back without its settings, needs the re-import below.
+
+**To take the script's changes as well**, re-import it. The script is safe to import again: each entry it adds is looked for first and skipped when it exists, so a re-import adds only what is missing - which also means an import that stopped halfway, on a wrong bridge or disk name say, can be corrected and run again. `/container/config/set` is the exception: it sets `tmpdir` and `memory-high` to the script's values on every import. That makes a re-import the way to take them. Stop the container, wait until `/container/print` shows `stopped` - the stop can return before the container has stopped - then remove it and import the script again, which adds the container back with a new pull of whatever `latest` is now and skips everything else:
 
 ```
 /container/stop dlna-server
