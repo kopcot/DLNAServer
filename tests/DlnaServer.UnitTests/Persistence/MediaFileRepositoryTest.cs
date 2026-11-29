@@ -1787,6 +1787,91 @@ namespace DlnaServer.UnitTests.Persistence
         }
 
         /// <summary>
+        /// The listing's audio fields and the fallback duration describe one track - the flagged default,
+        /// else the lowest stream index - in each of the three hand-written copies of the projection.
+        /// </summary>
+        [TestCase(true, "ac3", 6, 48_000, 95, TestName = "ListingProjections_WithAFlaggedTrack_DescribeTheFlaggedTrack")]
+        [TestCase(false, "aac", 2, 44_100, 90, TestName = "ListingProjections_WithNoFlaggedTrack_DescribeTheFirstTrack")]
+        public async Task ListingProjections_DescribeTheDefaultAudioTrack(
+            bool isSecondTrackFlagged,
+            string expectedCodec,
+            int expectedChannels,
+            int expectedSampleRate,
+            int expectedMinutes)
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepository(context);
+            var stored = await repository.AddRangeAsync(
+                files: [CreateFile("/media/dubbed.mkv")],
+                cancellationToken: CancellationToken.None);
+
+            await repository.SaveMetadataAsync(
+                stored[0].PublicId,
+                new MediaMetadataResult(
+                    [
+                        CreateAudio(index: 1, language: "eng") with
+                        {
+                            SampleRate = 44_100,
+                            Duration = TimeSpan.FromMinutes(90),
+                        },
+                        CreateAudio(index: 2, language: "ces", isDefault: isSecondTrackFlagged) with
+                        {
+                            Codec = "ac3",
+                            Channels = 6,
+                            SampleRate = 48_000,
+                            Duration = TimeSpan.FromMinutes(95),
+                        },
+                    ],
+                    new VideoStreamDto { Duration = null, Width = 1920, Height = 1080 },
+                    []),
+                "1024:638000000000000000",
+                CancellationToken.None);
+
+            // Act
+            var actual = await ReadThroughEveryProjectionAsync(repository, "/media/dubbed.mkv", stored[0].PublicId);
+
+            // Assert
+            (string? Codec, int? Channels, int? SampleRate, TimeSpan? Duration) expected =
+                (expectedCodec, expectedChannels, expectedSampleRate, TimeSpan.FromMinutes(expectedMinutes));
+            actual.Select(static p => (p.Copy, Track: (p.File.AudioCodec, p.File.AudioChannels, p.File.AudioSampleRate, p.File.Duration)))
+                .Should().Equal(
+                    actual.Select(p => (p.Copy, Track: expected)),
+                    "because every copy picks the flagged track first and the lowest stream index after it, and takes "
+                    + "all four values, the video having no duration of its own, from that one track");
+        }
+
+        [TestCase(true, TestName = "ListingProjections_WithAnEmbeddedSubtitleTrack_ReportSubtitleTracks")]
+        [TestCase(false, TestName = "ListingProjections_WithoutAnEmbeddedSubtitleTrack_ReportNone")]
+        public async Task ListingProjections_ReportWhetherTheFileHasSubtitleTracks(bool hasSubtitleTrack)
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepository(context);
+            var stored = await repository.AddRangeAsync(
+                files: [CreateFile("/media/subtitled.mkv")],
+                cancellationToken: CancellationToken.None);
+
+            await repository.SaveMetadataAsync(
+                stored[0].PublicId,
+                new MediaMetadataResult(
+                    [CreateAudio(index: 0, language: "eng")],
+                    null,
+                    hasSubtitleTrack ? [new SubtitleStreamDto { StreamIndex = 1, Language = "ces" }] : []),
+                "1024:638000000000000000",
+                CancellationToken.None);
+
+            // Act
+            var actual = await ReadThroughEveryProjectionAsync(repository, "/media/subtitled.mkv", stored[0].PublicId);
+
+            // Assert
+            actual.Select(static p => (p.Copy, p.File.HasSubtitleTracks))
+                .Should().Equal(
+                    actual.Select(p => (p.Copy, hasSubtitleTrack)),
+                    "because every copy of the projection reports an embedded subtitle track exactly when one is stored");
+        }
+
+        /// <summary>
         /// Re-probing must replace the tracks rather than merge them, or a file that loses a dub keeps a
         /// stale row for it.
         /// </summary>
@@ -2087,6 +2172,28 @@ namespace DlnaServer.UnitTests.Persistence
             var file = await repository.GetByPathAsync(fullPath, CancellationToken.None);
 
             return file!.PublicId;
+        }
+
+        /// <remarks>
+        /// <see cref="MediaFileDto"/> is projected by hand in three places that must agree: the shared
+        /// <c>ProjectFiles</c> builder behind every listing, <c>SearchAsync</c>'s own, and the nested one in
+        /// <c>GetWithDetailsAsync</c>.
+        /// </remarks>
+        private static async Task<IReadOnlyList<(string Copy, MediaFileDto File)>> ReadThroughEveryProjectionAsync(
+            MediaFileRepository repository,
+            string fullPath,
+            Guid publicId)
+        {
+            var viaListing = await repository.GetByPathAsync(fullPath, CancellationToken.None);
+            var viaSearch = await repository.SearchAsync(new MediaFileSearchRequest(), CancellationToken.None);
+            var viaDetails = await repository.GetWithDetailsAsync(publicId, CancellationToken.None);
+
+            return
+            [
+                ("ProjectFiles", viaListing!),
+                ("SearchAsync", viaSearch.Single()),
+                ("GetWithDetailsAsync", viaDetails!.File),
+            ];
         }
 
         private static AudioStreamDto CreateAudio(int index, string? language, bool isDefault = false)
