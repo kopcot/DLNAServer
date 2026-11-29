@@ -215,7 +215,7 @@ namespace DlnaServer.IntegrationTests
             using var logs = new RecordingLoggerProvider();
             using var loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
 
-            var watch = new ResyncRecordingWatch();
+            var watch = new SilentWatch();
             var readySignal = new DatabaseReadySignal();
             readySignal.MarkReady();
 
@@ -335,7 +335,7 @@ namespace DlnaServer.IntegrationTests
         /// <summary>
         /// A watch that attaches whatever it is given, raises nothing, and keeps a resync request until consumed.
         /// </summary>
-        private sealed class ResyncRecordingWatch : IFileSystemChangeWatcher
+        private sealed class SilentWatch : IFileSystemChangeWatcher
         {
             private readonly Channel<FileChangeEvent> _events = Channel.CreateUnbounded<FileChangeEvent>();
             private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -82,8 +82,8 @@ not obvious from the schema, which is why they are listed rather than left to be
 | --- | --- | --- | --- | --- |
 | `Server.Port` / `Server.AdminPort` | yes | no | yes - the listeners are bound at startup | equal ports, and a missing one |
 | `Server` identity strings | yes | yes | no | - |
-| `Library.SourceFolders` | yes | yes | no | empty after defaults, and a relative path |
-| `Library.ExcludeFolders` | yes | yes | no | - |
+| `Library.SourceFolders` | yes | yes - adding or removing a folder starts a full scan once settings saves and file changes have been quiet for 10 s, at most 2 minutes after the last save; a reorder starts none. A large removal it finds is held back by the removal limit until the override is armed ([ADR 0040](ADR/0040-removal-limit-is-two-constants.md)) | no | empty after defaults, and a relative path |
+| `Library.ExcludeFolders` | yes | yes - an added exclusion hides at once and starts no scan; a removed one starts a full scan once settings saves and file changes have been quiet for 10 s, at most 2 minutes after the last save | no | - |
 | `Library.UseFileCreationDateTime` | yes | yes | no | - |
 | `Library.SubtitleFileExtensions` | yes | yes - from the next scan | no | not an extension, neither `Video` nor `Audio`, or also a media type |
 | `Thumbnails.SubFolderName` | yes | yes | no | blank, and a cache inside a source folder no exclusion covers |
