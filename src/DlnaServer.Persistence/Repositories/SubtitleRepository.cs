@@ -49,6 +49,7 @@ namespace DlnaServer.Persistence.Repositories
                     s.Source,
                     MediaFullPath = s.MediaFile!.FullPath,
                 })
+                .TagWith(nameof(SubtitleRepository) + "." + nameof(SyncAutomaticAsync))
                 .ToListAsync(cancellationToken);
 
             var directories = new HashSet<string>(StringComparer.Ordinal);
@@ -67,6 +68,7 @@ namespace DlnaServer.Persistence.Repositories
                 .AsNoTracking()
                 .Where(f => f.Directory != null && directories.Contains(f.Directory.FullPath))
                 .Select(static f => new { f.Id, f.FileName, f.Mime, Directory = f.Directory!.FullPath })
+                .TagWith(nameof(SubtitleRepository) + "." + nameof(SyncAutomaticAsync))
                 .ToListAsync(cancellationToken))
                 .GroupBy(static f => f.Directory, StringComparer.Ordinal)
                 .ToDictionary(
@@ -207,6 +209,7 @@ namespace DlnaServer.Persistence.Repositories
             {
                 _ = await _dbContext.SubtitleFiles
                     .Where(s => toDrop.Contains(s.Id))
+                    .TagWith(nameof(SubtitleRepository) + "." + nameof(SyncAutomaticAsync))
                     .ExecuteDeleteAsync(cancellationToken);
             }
 
@@ -236,11 +239,13 @@ namespace DlnaServer.Persistence.Repositories
             var mediaFileIds = await _dbContext.Files
                 .Where(f => mediaFilePublicIds.Contains(f.PublicId))
                 .Select(static f => f.Id)
+                .TagWith(nameof(SubtitleRepository) + "." + nameof(GetForFilesAsync))
                 .ToListAsync(cancellationToken);
 
             var links = await Project(_dbContext.SubtitleFiles
                     .AsNoTracking()
                     .Where(s => mediaFileIds.Contains(s.MediaFileId) && s.Source != SubtitleSource.Removed))
+                .TagWith(nameof(SubtitleRepository) + "." + nameof(GetForFilesAsync))
                 .ToListAsync(cancellationToken);
 
             return links
@@ -255,6 +260,7 @@ namespace DlnaServer.Persistence.Repositories
             return Project(_dbContext.SubtitleFiles
                     .AsNoTracking()
                     .Where(s => s.PublicId == publicId && s.Source != SubtitleSource.Removed))
+                .TagWith(nameof(SubtitleRepository) + "." + nameof(GetByPublicIdAsync))
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
@@ -269,6 +275,7 @@ namespace DlnaServer.Persistence.Repositories
             var mediaFileId = await _dbContext.Files
                 .Where(f => f.PublicId == mediaFilePublicId)
                 .Select(static f => (int?)f.Id)
+                .TagWith(nameof(SubtitleRepository) + "." + nameof(AddManualAsync))
                 .FirstOrDefaultAsync(cancellationToken);
 
             if (mediaFileId is not { } id)
@@ -283,9 +290,11 @@ namespace DlnaServer.Persistence.Repositories
                 // A manual link replaces the automatic ones outright, so a television never sees both sets.
                 _ = await _dbContext.SubtitleFiles
                     .Where(s => s.MediaFileId == id && s.Source == SubtitleSource.Automatic && s.RelativePath != relativePath)
+                    .TagWith(nameof(SubtitleRepository) + "." + nameof(AddManualAsync))
                     .ExecuteDeleteAsync(cancellationToken);
 
                 var row = await _dbContext.SubtitleFiles
+                    .TagWith(nameof(SubtitleRepository) + "." + nameof(AddManualAsync))
                     .FirstOrDefaultAsync(s => s.MediaFileId == id && s.RelativePath == relativePath, cancellationToken);
 
                 if (row is null)
@@ -318,6 +327,7 @@ namespace DlnaServer.Persistence.Repositories
         {
             _ = await _dbContext.SubtitleFiles
                 .Where(s => s.PublicId == publicId)
+                .TagWith(nameof(SubtitleRepository) + "." + nameof(RemoveAsync))
                 .ExecuteUpdateAsync(static u => u.SetProperty(static s => s.Source, SubtitleSource.Removed), cancellationToken);
         }
 
@@ -327,6 +337,7 @@ namespace DlnaServer.Persistence.Repositories
 
             _ = await _dbContext.SubtitleFiles
                 .Where(s => s.PublicId == publicId)
+                .TagWith(nameof(SubtitleRepository) + "." + nameof(SetLanguageAsync))
                 .ExecuteUpdateAsync(u => u.SetProperty(static s => s.Language, normalised), cancellationToken);
         }
 

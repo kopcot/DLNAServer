@@ -50,6 +50,7 @@ namespace DlnaServer.Persistence.Repositories
             return ProjectDirectories(
                     d => d.PublicId == publicId,
                     hiddenFolders: _visibility.HiddenFromDelivery)
+                .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(GetByPublicIdAsync))
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
@@ -59,7 +60,9 @@ namespace DlnaServer.Persistence.Repositories
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(fullPath);
 
-            return ProjectDirectories(d => d.FullPath == fullPath).FirstOrDefaultAsync(cancellationToken);
+            return ProjectDirectories(d => d.FullPath == fullPath)
+                .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(GetByPathAsync))
+                .FirstOrDefaultAsync(cancellationToken);
         }
 
         /// <remarks>
@@ -76,6 +79,7 @@ namespace DlnaServer.Persistence.Repositories
         {
             var stored = await ProjectDirectories(static d => d.IsSourceRoot, listing: true)
                 .OrderBy(static d => d.Name)
+                .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(GetSourceRootsAsync))
                 .ToListAsync(cancellationToken);
 
             return KeepConfiguredSourceRoots(stored);
@@ -88,6 +92,7 @@ namespace DlnaServer.Persistence.Repositories
             return ProjectDirectories(
                     d => d.ParentDirectory != null && d.ParentDirectory.PublicId == parentPublicId,
                     listing: true)
+                .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(CountChildrenAsync))
                 .CountAsync(cancellationToken);
         }
 
@@ -122,7 +127,9 @@ namespace DlnaServer.Persistence.Repositories
                 (false, true) => query.OrderByDescending(static d => d.Name),
             };
 
-            return await query.Skip(skip).Take(take).ToListAsync(cancellationToken);
+            return await query.Skip(skip).Take(take)
+                .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(GetChildrenPageAsync))
+                .ToListAsync(cancellationToken);
         }
 
         public async Task<IReadOnlyDictionary<string, MediaDirectoryDto>> GetExistingByPathAsync(
@@ -137,6 +144,7 @@ namespace DlnaServer.Persistence.Repositories
             }
 
             var found = await ProjectDirectories(d => fullPaths.Contains(d.FullPath))
+                .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(GetExistingByPathAsync))
                 .ToListAsync(cancellationToken);
 
             var byPath = new Dictionary<string, MediaDirectoryDto>(found.Count, StringComparer.Ordinal);
@@ -173,6 +181,7 @@ namespace DlnaServer.Persistence.Repositories
                     PublicId = d.PublicId,
                     FullPath = d.FullPath,
                 })
+                .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(GetIndexedPageAsync))
                 .ToListAsync(cancellationToken);
         }
 
@@ -204,6 +213,7 @@ namespace DlnaServer.Persistence.Repositories
                     PublicId = d.PublicId,
                     FullPath = d.FullPath,
                 })
+                .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(GetEmptyLeafPageAsync))
                 .ToListAsync(cancellationToken);
         }
 
@@ -238,6 +248,7 @@ namespace DlnaServer.Persistence.Repositories
             return await query
                 .OrderBy(static d => d.FullPath)
                 .Take(Math.Clamp(request.Take, 1, MaxSearchResults))
+                .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(SearchAsync))
                 .ToListAsync(cancellationToken);
         }
 
@@ -248,6 +259,7 @@ namespace DlnaServer.Persistence.Repositories
             CancellationToken cancellationToken = default)
         {
             var entity = await _dbContext.Directories
+                .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(SetHierarchyAsync))
                 .FirstOrDefaultAsync(d => d.PublicId == publicId, cancellationToken);
 
             if (entity is null)
@@ -263,6 +275,7 @@ namespace DlnaServer.Persistence.Repositories
                     .AsNoTracking()
                     .Where(d => d.PublicId == parent)
                     .Select(static d => (int?)d.Id)
+                    .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(SetHierarchyAsync))
                     .FirstOrDefaultAsync(cancellationToken);
 
                 if (parentKey is null)
@@ -282,7 +295,9 @@ namespace DlnaServer.Persistence.Repositories
 
         public Task<int> CountAsync(CancellationToken cancellationToken = default)
         {
-            return _dbContext.Directories.CountAsync(cancellationToken);
+            return _dbContext.Directories
+                .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(CountAsync))
+                .CountAsync(cancellationToken);
         }
 
         public async Task<IReadOnlyList<MediaDirectoryDto>> AddRangeAsync(
@@ -348,7 +363,9 @@ namespace DlnaServer.Persistence.Repositories
 
             var storedIds = entities.Select(static e => e.PublicId).ToArray();
 
-            return await ProjectDirectories(d => storedIds.Contains(d.PublicId)).ToListAsync(cancellationToken);
+            return await ProjectDirectories(d => storedIds.Contains(d.PublicId))
+                .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(AddRangeAsync))
+                .ToListAsync(cancellationToken);
         }
 
         public async Task<int> RemoveByPublicIdsAsync(
@@ -366,6 +383,7 @@ namespace DlnaServer.Persistence.Repositories
             // so this must not run while the same context holds tracked copies of those rows.
             return await _dbContext.Directories
                 .Where(d => publicIds.Contains(d.PublicId))
+                .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(RemoveByPublicIdsAsync))
                 .ExecuteDeleteAsync(cancellationToken);
         }
 
@@ -386,6 +404,7 @@ namespace DlnaServer.Persistence.Repositories
             return await _dbContext.Directories
                 .AsNoTracking()
                 .Where(d => wanted.Contains(d.PublicId))
+                .TagWith(nameof(MediaDirectoryRepository) + "." + nameof(ResolveParentKeysAsync))
                 .ToDictionaryAsync(static d => d.PublicId, static d => d.Id, cancellationToken);
         }
 

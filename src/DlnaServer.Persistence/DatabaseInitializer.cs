@@ -101,6 +101,7 @@ namespace DlnaServer.Persistence
                 .AsNoTracking()
                 .OrderByDescending(static s => s.LastStartedUtc)
                 .Select(static s => s.MachineName)
+                .TagWith(nameof(DatabaseInitializer) + "." + nameof(GetLastMachineNameAsync))
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
@@ -111,6 +112,7 @@ namespace DlnaServer.Persistence
             var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
 
             var existing = await _dbContext.ServerInstances
+                .TagWith(nameof(DatabaseInitializer) + "." + nameof(RecordStartupAsync))
                 .FirstOrDefaultAsync(s => s.MachineName == machineName, cancellationToken);
 
             if (existing is null)

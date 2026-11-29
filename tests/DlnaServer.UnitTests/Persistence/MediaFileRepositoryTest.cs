@@ -74,6 +74,7 @@ namespace DlnaServer.UnitTests.Persistence
 
             var entityKeys = await context.Files.AsNoTracking()
                 .Select(static f => f.Id)
+                .TagWith("test")
                 .ToListAsync(CancellationToken.None);
             entityKeys.Should().OnlyContain(id => id > 0,
                 "because the integer surrogate key is assigned by the database and used for every foreign key");
@@ -130,7 +131,7 @@ namespace DlnaServer.UnitTests.Persistence
                 files: [CreateFile("/media/movies/WithMetadata.mkv")],
                 cancellationToken: CancellationToken.None);
 
-            var entity = await setupContext.Files.FirstAsync(CancellationToken.None);
+            var entity = await setupContext.Files.TagWith("test").FirstAsync(CancellationToken.None);
             entity.Video = new VideoStreamEntity { Codec = "h264", Width = 1920, Height = 1080 };
             entity.AudioStreams.Add(new AudioStreamEntity { StreamIndex = 0, Codec = "aac", Channels = 2 });
             entity.Subtitles.Add(new SubtitleStreamEntity { StreamIndex = 0, Language = "eng" });
@@ -148,11 +149,11 @@ namespace DlnaServer.UnitTests.Persistence
             abandonedThumbnailPaths.Should().BeEmpty("because this file never had a preview image made for it");
 
             await using var verifyContext = _database.CreateContext();
-            (await verifyContext.VideoStreams.CountAsync(CancellationToken.None)).Should().Be(0,
+            (await verifyContext.VideoStreams.TagWith("test").CountAsync(CancellationToken.None)).Should().Be(0,
                 "because deleting a file must not leave its video metadata orphaned");
-            (await verifyContext.AudioStreams.CountAsync(CancellationToken.None)).Should().Be(0,
+            (await verifyContext.AudioStreams.TagWith("test").CountAsync(CancellationToken.None)).Should().Be(0,
                 "because deleting a file must not leave its audio metadata orphaned");
-            (await verifyContext.SubtitleStreams.CountAsync(CancellationToken.None)).Should().Be(0,
+            (await verifyContext.SubtitleStreams.TagWith("test").CountAsync(CancellationToken.None)).Should().Be(0,
                 "because deleting a file must not leave its subtitle tracks orphaned");
         }
 
@@ -166,7 +167,7 @@ namespace DlnaServer.UnitTests.Persistence
                 files: [CreateFile("/media/movies/MultiSub.mkv")],
                 cancellationToken: CancellationToken.None);
 
-            var entity = await context.Files.FirstAsync(CancellationToken.None);
+            var entity = await context.Files.TagWith("test").FirstAsync(CancellationToken.None);
             entity.Subtitles.Add(new SubtitleStreamEntity { StreamIndex = 2, Language = "deu" });
             entity.Subtitles.Add(new SubtitleStreamEntity { StreamIndex = 0, Language = "eng" });
             entity.Subtitles.Add(new SubtitleStreamEntity { StreamIndex = 1, Language = "ces" });
@@ -200,7 +201,7 @@ namespace DlnaServer.UnitTests.Persistence
                 ],
                 cancellationToken: CancellationToken.None);
 
-            foreach (var entity in await context.Files.ToListAsync(CancellationToken.None))
+            foreach (var entity in await context.Files.TagWith("test").ToListAsync(CancellationToken.None))
             {
                 switch (entity.FullPath)
                 {
@@ -1300,6 +1301,7 @@ namespace DlnaServer.UnitTests.Persistence
             var removedId = await context.Files
                 .Where(static f => f.FileName == "removed.mkv")
                 .Select(static f => f.Id)
+                .TagWith("test")
                 .SingleAsync(CancellationToken.None);
             _ = context.SubtitleFiles.Add(new SubtitleFileEntity
             {
@@ -1357,6 +1359,7 @@ namespace DlnaServer.UnitTests.Persistence
 
             var withTracks = await context.Files
                 .Where(static f => f.FileName == "embedded.mkv" || f.FileName == "both.mkv")
+                .TagWith("test")
                 .ToListAsync(CancellationToken.None);
 
             foreach (var entity in withTracks)
@@ -1367,6 +1370,7 @@ namespace DlnaServer.UnitTests.Persistence
             var removedId = await context.Files
                 .Where(static f => f.FileName == "removed.mkv")
                 .Select(static f => f.Id)
+                .TagWith("test")
                 .SingleAsync(CancellationToken.None);
             _ = context.SubtitleFiles.Add(new SubtitleFileEntity
             {
@@ -1495,7 +1499,7 @@ namespace DlnaServer.UnitTests.Persistence
             affected.Should().Be(1,
                 "because the scope named exactly one indexed file");
 
-            var entity = await context.Files.AsNoTracking().FirstAsync(CancellationToken.None);
+            var entity = await context.Files.AsNoTracking().TagWith("test").FirstAsync(CancellationToken.None);
             entity.IsMetadataSuppressed.Should().BeTrue(
                 "because the suppression flag is the only thing that stops the pass producing it again");
             entity.IsThumbnailSuppressed.Should().BeFalse(
@@ -1595,6 +1599,7 @@ namespace DlnaServer.UnitTests.Persistence
             var suppressed = await context.Files.AsNoTracking()
                 .Where(static f => f.IsMetadataSuppressed)
                 .Select(static f => f.FileName)
+                .TagWith("test")
                 .ToListAsync(CancellationToken.None);
             suppressed.Should().BeEquivalentTo(["top.mkv"],
                 "because a directory scope stops at that directory unless subdirectories are asked for");
@@ -1629,6 +1634,7 @@ namespace DlnaServer.UnitTests.Persistence
             var suppressed = await context.Files.AsNoTracking()
                 .Where(static f => f.IsMetadataSuppressed)
                 .Select(static f => f.FileName)
+                .TagWith("test")
                 .ToListAsync(CancellationToken.None);
             suppressed.Should().BeEquivalentTo(["deep.mkv", "top.mkv"],
                 "because including subdirectories must reach the files below as well as those alongside");
@@ -1679,7 +1685,7 @@ namespace DlnaServer.UnitTests.Persistence
             affected.Should().Be(1,
                 "because the scope named one indexed file");
 
-            var thumbnails = await context.Thumbnails.CountAsync(CancellationToken.None);
+            var thumbnails = await context.Thumbnails.TagWith("test").CountAsync(CancellationToken.None);
             thumbnails.Should().Be(0,
                 "because a thumbnail row surviving a cleared stamp would be served as though it were current");
 
@@ -1816,7 +1822,7 @@ namespace DlnaServer.UnitTests.Persistence
             details!.AudioStreams.Should().ContainSingle(
                 "because the tracks are replaced wholesale rather than matched up by index");
 
-            var rows = await context.AudioStreams.CountAsync(CancellationToken.None);
+            var rows = await context.AudioStreams.TagWith("test").CountAsync(CancellationToken.None);
             rows.Should().Be(1,
                 "because the dropped track must leave no orphan row behind");
         }
@@ -2008,7 +2014,7 @@ namespace DlnaServer.UnitTests.Persistence
                 "because both files were inserted and the caller uses this number as the added count");
 
             await using var verify = _database.CreateContext();
-            (await verify.Files.CountAsync(CancellationToken.None)).Should().Be(2,
+            (await verify.Files.TagWith("test").CountAsync(CancellationToken.None)).Should().Be(2,
                 "because skipping the read-back must not skip the insert");
         }
 
@@ -2060,10 +2066,12 @@ namespace DlnaServer.UnitTests.Persistence
             var dated = await verify.Files.AsNoTracking()
                 .Where(f => f.FullPath == "/media/dated.mkv")
                 .Select(static f => f.CreatedUtc)
+                .TagWith("test")
                 .FirstAsync(CancellationToken.None);
             var undated = await verify.Files.AsNoTracking()
                 .Where(f => f.FullPath == "/media/undated.mkv")
                 .Select(static f => f.CreatedUtc)
+                .TagWith("test")
                 .FirstAsync(CancellationToken.None);
 
             dated.Should().BeCloseTo(supplied, TimeSpan.FromSeconds(1),
@@ -2770,6 +2778,7 @@ namespace DlnaServer.UnitTests.Persistence
 
             // Assert
             var blobCount = await context.Set<ThumbnailContentEntity>()
+                .TagWith("test")
                 .CountAsync(CancellationToken.None);
 
             blobCount.Should().Be(1,
@@ -2809,6 +2818,7 @@ namespace DlnaServer.UnitTests.Persistence
 
             // Assert
             var blobCount = await context.Set<ThumbnailContentEntity>()
+                .TagWith("test")
                 .CountAsync(CancellationToken.None);
 
             blobCount.Should().Be(0,

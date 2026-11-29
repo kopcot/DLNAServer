@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 namespace DlnaServer.UnitTests.Persistence
 {
     /// <summary>
-    /// Fails every <c>UPDATE</c> before it reaches the database, standing in for a crash between the
+    /// Fails every <c>ExecuteUpdate</c> before it reaches the database, standing in for a crash between the
     /// statements of a multi-statement write.
     /// </summary>
     internal sealed class FailingUpdateInterceptor : DbCommandInterceptor
@@ -15,7 +15,8 @@ namespace DlnaServer.UnitTests.Persistence
             InterceptionResult<int> result,
             CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase))
+            // Matched on the source, not the text: a tagged command starts with its TagWith comment.
+            if (eventData.CommandSource == CommandSource.ExecuteUpdate)
             {
                 throw new InvalidOperationException("Simulated failure between the delete and the update.");
             }

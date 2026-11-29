@@ -42,9 +42,9 @@ namespace DlnaServer.UnitTests.Persistence
             result.DirectoriesRemoved.Should().Be(2, "because both indexed folders are gone");
 
             await using var verify = _database.CreateContext();
-            (await verify.Files.CountAsync(CancellationToken.None)).Should().Be(0,
+            (await verify.Files.TagWith("test").CountAsync(CancellationToken.None)).Should().Be(0,
                 "because a rebuild starts from nothing");
-            (await verify.Directories.CountAsync(CancellationToken.None)).Should().Be(0,
+            (await verify.Directories.TagWith("test").CountAsync(CancellationToken.None)).Should().Be(0,
                 "because a rebuild starts from nothing");
         }
 
@@ -154,7 +154,7 @@ namespace DlnaServer.UnitTests.Persistence
 
             // Assert
             await using var verify = _database.CreateContext();
-            (await verify.Files.CountAsync(CancellationToken.None)).Should().Be(2,
+            (await verify.Files.TagWith("test").CountAsync(CancellationToken.None)).Should().Be(2,
                 "because clearing the connection pools must reopen on the next query, not lose the index");
         }
 

@@ -55,6 +55,7 @@ namespace DlnaServer.UnitTests.Persistence
             var storedParentKey = await context.Directories.AsNoTracking()
                 .Where(d => d.FullPath == "/media/movies")
                 .Select(static d => d.ParentDirectoryId)
+                .TagWith("test")
                 .FirstAsync(CancellationToken.None);
             storedParentKey.Should().NotBeNull(
                 "because the foreign key stored in the database is the parent's integer key, not its GUID");
@@ -152,7 +153,7 @@ namespace DlnaServer.UnitTests.Persistence
 
             // Assert
             await using var verifyContext = _database.CreateContext();
-            var remaining = await verifyContext.Directories.CountAsync(CancellationToken.None);
+            var remaining = await verifyContext.Directories.TagWith("test").CountAsync(CancellationToken.None);
             remaining.Should().Be(0,
                 "because removing a directory takes its subdirectories with it by cascade");
         }

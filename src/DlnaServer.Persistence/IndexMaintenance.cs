@@ -19,14 +19,22 @@ namespace DlnaServer.Persistence
             // foreign-key cascade as a trigger, and trigger-deleted rows do not reach changes() - so
             // DELETE FROM Directories over a parent and its child reports 1, and the operator is told
             // half the truth about what just happened.
-            var files = await _dbContext.Files.CountAsync(cancellationToken);
-            var directories = await _dbContext.Directories.CountAsync(cancellationToken);
+            var files = await _dbContext.Files
+                .TagWith(nameof(IndexMaintenance) + "." + nameof(ClearIndexAsync))
+                .CountAsync(cancellationToken);
+            var directories = await _dbContext.Directories
+                .TagWith(nameof(IndexMaintenance) + "." + nameof(ClearIndexAsync))
+                .CountAsync(cancellationToken);
 
             // Files before directories, and explicitly rather than by cascade: a file's directory is
             // nullable, so deleting the directories alone would leave any unparented row behind. Streams,
             // thumbnails and thumbnail content all cascade from the file.
-            _ = await _dbContext.Files.ExecuteDeleteAsync(cancellationToken);
-            _ = await _dbContext.Directories.ExecuteDeleteAsync(cancellationToken);
+            _ = await _dbContext.Files
+                .TagWith(nameof(IndexMaintenance) + "." + nameof(ClearIndexAsync))
+                .ExecuteDeleteAsync(cancellationToken);
+            _ = await _dbContext.Directories
+                .TagWith(nameof(IndexMaintenance) + "." + nameof(ClearIndexAsync))
+                .ExecuteDeleteAsync(cancellationToken);
 
             // ExecuteDelete bypasses the change tracker, so anything this context still tracks now
             // describes rows that no longer exist.
@@ -40,14 +48,18 @@ namespace DlnaServer.Persistence
             // Not wrapped in a try like VACUUM is: optimize takes no exclusive lock, so a concurrent
             // reader is not a reason for it to fail, and a failure here is worth seeing rather than
             // absorbing. The caller decides whether a maintenance step is fatal to its own pass.
-            _ = await _dbContext.Database.ExecuteSqlRawAsync("PRAGMA optimize;", cancellationToken);
+            _ = await _dbContext.Database.ExecuteSqlRawAsync(
+                "-- " + nameof(IndexMaintenance) + "." + nameof(OptimizeAsync) + "\nPRAGMA optimize;",
+                cancellationToken);
         }
 
         public async Task ReleaseMemoryAsync(CancellationToken cancellationToken = default)
         {
             // This context's own connection is checked out, not pooled, so ClearAllPools cannot reach
             // it. shrink_memory is what releases the page cache SQLite holds on the live one.
-            _ = await _dbContext.Database.ExecuteSqlRawAsync("PRAGMA shrink_memory;", cancellationToken);
+            _ = await _dbContext.Database.ExecuteSqlRawAsync(
+                "-- " + nameof(IndexMaintenance) + "." + nameof(ReleaseMemoryAsync) + "\nPRAGMA shrink_memory;",
+                cancellationToken);
 
             // Closes every idle pooled connection, which is the only way its page cache is freed - the
             // pool releases nothing when a connection is returned to it.
@@ -65,7 +77,9 @@ namespace DlnaServer.Persistence
         {
             try
             {
-                _ = await _dbContext.Database.ExecuteSqlRawAsync("VACUUM;", cancellationToken);
+                _ = await _dbContext.Database.ExecuteSqlRawAsync(
+                    "-- " + nameof(IndexMaintenance) + "." + nameof(TryVacuumAsync) + "\nVACUUM;",
+                    cancellationToken);
 
                 return true;
             }

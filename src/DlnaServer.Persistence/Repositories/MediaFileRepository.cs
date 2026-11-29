@@ -53,6 +53,7 @@ namespace DlnaServer.Persistence.Repositories
             return ProjectFiles(
                     f => f.PublicId == publicId,
                     hiddenFolders: _visibility.HiddenFromDelivery)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetByPublicIdAsync))
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
@@ -64,7 +65,9 @@ namespace DlnaServer.Persistence.Repositories
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(fullPath);
 
-            return ProjectFiles(f => f.FullPath == fullPath).FirstOrDefaultAsync(cancellationToken);
+            return ProjectFiles(f => f.FullPath == fullPath)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetByPathAsync))
+                .FirstOrDefaultAsync(cancellationToken);
         }
 
         public Task<MediaFileDetailsDto?> GetWithDetailsAsync(
@@ -197,6 +200,7 @@ namespace DlnaServer.Persistence.Repositories
                             HasStoredContent = f.Thumbnail.Content != null,
                         },
                 })
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetWithDetailsAsync))
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
@@ -207,6 +211,7 @@ namespace DlnaServer.Persistence.Repositories
             return ProjectFiles(
                     f => f.Directory != null && f.Directory.PublicId == directoryPublicId,
                     hiddenFolders: _visibility.HiddenFromListings)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(CountByDirectoryAsync))
                 .CountAsync(cancellationToken);
         }
 
@@ -254,7 +259,9 @@ namespace DlnaServer.Persistence.Repositories
                 (false, true) => query.OrderByDescending(static f => f.Title),
             };
 
-            return await query.Skip(skip).Take(take).ToListAsync(cancellationToken);
+            return await query.Skip(skip).Take(take)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetByDirectoryPageAsync))
+                .ToListAsync(cancellationToken);
         }
 
         public async Task<MediaFileNeighboursDto> GetPlayableNeighboursAsync(
@@ -275,6 +282,7 @@ namespace DlnaServer.Persistence.Repositories
             var siblings = await ExcludeHidden(query)
                 .OrderBy(static f => f.Title)
                 .Select(static f => new { f.PublicId, f.Mime })
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetPlayableNeighboursAsync))
                 .ToListAsync(cancellationToken);
 
             // Playable filtered here rather than in SQL: DlnaMime maps to a media kind through
@@ -309,6 +317,7 @@ namespace DlnaServer.Persistence.Repositories
             return await ProjectFiles(predicate: null, hiddenFolders: _visibility.HiddenFromListings)
                 .OrderByDescending(static f => f.CreatedUtc)
                 .Take(count)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetRecentlyAddedAsync))
                 .ToListAsync(cancellationToken);
         }
 
@@ -347,6 +356,7 @@ namespace DlnaServer.Persistence.Repositories
             return await pending
                 .OrderBy(static f => f.CreatedUtc)
                 .Take(maxCount)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetPendingProcessingAsync))
                 .ToListAsync(cancellationToken);
         }
 
@@ -365,6 +375,7 @@ namespace DlnaServer.Persistence.Repositories
                 .AsNoTracking()
                 .Where(f => fullPaths.Contains(f.FullPath))
                 .Select(static f => f.FullPath)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetExistingPathsAsync))
                 .ToListAsync(cancellationToken);
 
             return new HashSet<string>(found, StringComparer.Ordinal);
@@ -393,6 +404,7 @@ namespace DlnaServer.Persistence.Repositories
                     FullPath = f.FullPath,
                     ContentStamp = f.ContentStamp,
                 })
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetIndexedPageAsync))
                 .ToListAsync(cancellationToken);
         }
 
@@ -416,6 +428,7 @@ namespace DlnaServer.Persistence.Repositories
                     FullPath = f.FullPath,
                     ContentStamp = f.ContentStamp,
                 })
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(FindByContentStampsAsync))
                 .ToListAsync(cancellationToken);
         }
 
@@ -428,9 +441,11 @@ namespace DlnaServer.Persistence.Repositories
             {
                 var kept = await _dbContext.Files
                     .Include(static f => f.Thumbnail)
+                    .TagWith(nameof(MediaFileRepository) + "." + nameof(MoveOrRenameAsync))
                     .FirstOrDefaultAsync(f => f.PublicId == publicId, cancellationToken);
 
                 var superseded = await _dbContext.Files
+                    .TagWith(nameof(MediaFileRepository) + "." + nameof(MoveOrRenameAsync))
                     .FirstOrDefaultAsync(f => f.PublicId == supersededPublicId, cancellationToken);
 
                 if (kept is null || superseded is null || kept.Id == superseded.Id)
@@ -513,6 +528,7 @@ namespace DlnaServer.Persistence.Repositories
 
             var entities = await _dbContext.Files
                 .Where(f => publicIds.Contains(f.PublicId))
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(UpdateContentAsync))
                 .ToListAsync(cancellationToken);
 
             foreach (var entity in entities)
@@ -575,6 +591,7 @@ namespace DlnaServer.Persistence.Repositories
                 .AsNoTracking()
                 .Where(f => f.PublicId == publicId)
                 .Select(static f => new { f.Mime })
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(UpdateDlnaMappingAsync))
                 .FirstOrDefaultAsync(cancellationToken);
 
             if (current is null)
@@ -595,6 +612,7 @@ namespace DlnaServer.Persistence.Repositories
 
             _ = await _dbContext.Files
                 .Where(f => f.PublicId == publicId)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(UpdateDlnaMappingAsync))
                 .ExecuteUpdateAsync(
                     setters => setters
                         .SetProperty(f => f.Mime, _ => mime)
@@ -613,6 +631,7 @@ namespace DlnaServer.Persistence.Repositories
                 // deleted here.
                 _ = await _dbContext.Files
                     .Where(f => f.PublicId == publicId)
+                    .TagWith(nameof(MediaFileRepository) + "." + nameof(UpdateDlnaMappingAsync))
                     .ExecuteUpdateAsync(
                         setters => setters
                             .SetProperty(static f => f.MetadataStamp, static _ => null)
@@ -675,6 +694,7 @@ namespace DlnaServer.Persistence.Repositories
                 .Include(static f => f.AudioStreams)
                 .Include(static f => f.Video)
                 .Include(static f => f.Subtitles)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(SaveMetadataAsync))
                 .FirstOrDefaultAsync(f => f.PublicId == publicId, cancellationToken);
 
             if (entity is null)
@@ -719,6 +739,7 @@ namespace DlnaServer.Persistence.Repositories
         {
             var existing = await _dbContext.MediaFileTags
                 .Where(t => t.MediaFileId == mediaFileId)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(ApplyTagsAsync))
                 .ToListAsync(cancellationToken);
 
             if (existing.Count == 0 && tags.Count == 0)
@@ -762,7 +783,7 @@ namespace DlnaServer.Persistence.Repositories
                     Value = tag.Value,
                 };
 
-            return await query.ToListAsync(cancellationToken);
+            return await query.TagWith(nameof(MediaFileRepository) + "." + nameof(GetTagsAsync)).ToListAsync(cancellationToken);
         }
 
         public Task<ThumbnailDto?> GetThumbnailByPublicIdAsync(
@@ -784,6 +805,7 @@ namespace DlnaServer.Persistence.Repositories
                     SizeInBytes = t.SizeInBytes,
                     HasStoredContent = t.Content != null,
                 })
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetThumbnailByPublicIdAsync))
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
@@ -795,6 +817,7 @@ namespace DlnaServer.Persistence.Repositories
                 .AsNoTracking()
                 .Where(t => t.PublicId == thumbnailPublicId && t.Content != null)
                 .Select(static t => t.Content!.Data)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetThumbnailContentAsync))
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
@@ -812,6 +835,7 @@ namespace DlnaServer.Persistence.Repositories
             // key of was pure waste - about 800 MB of reads across a 20,000-file re-thumbnail.
             var entity = await _dbContext.Files
                 .Include(static f => f.Thumbnail)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(SaveThumbnailAsync))
                 .FirstOrDefaultAsync(f => f.PublicId == publicId, cancellationToken);
 
             if (entity is null)
@@ -859,6 +883,7 @@ namespace DlnaServer.Persistence.Repositories
             CancellationToken cancellationToken = default)
         {
             var entity = await _dbContext.Files
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(MarkThumbnailNotApplicableAsync))
                 .FirstOrDefaultAsync(f => f.PublicId == publicId, cancellationToken);
 
             if (entity is null)
@@ -886,14 +911,14 @@ namespace DlnaServer.Persistence.Repositories
 
             if (metadataFailed)
             {
-                _ = await files.ExecuteUpdateAsync(
+                _ = await files.TagWith(nameof(MediaFileRepository) + "." + nameof(RecordProcessingFailureAsync)).ExecuteUpdateAsync(
                     setters => setters.SetProperty(f => f.MetadataFailureCount, f => f.MetadataFailureCount + 1),
                     cancellationToken);
             }
 
             if (thumbnailFailed)
             {
-                _ = await files.ExecuteUpdateAsync(
+                _ = await files.TagWith(nameof(MediaFileRepository) + "." + nameof(RecordProcessingFailureAsync)).ExecuteUpdateAsync(
                     setters => setters.SetProperty(f => f.ThumbnailFailureCount, f => f.ThumbnailFailureCount + 1),
                     cancellationToken);
             }
@@ -904,6 +929,7 @@ namespace DlnaServer.Persistence.Repositories
             CancellationToken cancellationToken = default)
         {
             var entity = await _dbContext.Files
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(MarkExcludedFromCacheAsync))
                 .FirstOrDefaultAsync(f => f.PublicId == publicId, cancellationToken);
 
             if (entity is null || entity.IsExcludedFromCache)
@@ -931,6 +957,7 @@ namespace DlnaServer.Persistence.Repositories
             // rather than how many files the scope happened to cover.
             return await files
                 .Where(static f => f.IsExcludedFromCache)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(ResetCacheExclusionAsync))
                 .ExecuteUpdateAsync(
                     setters => setters.SetProperty(static f => f.IsExcludedFromCache, static _ => false),
                     cancellationToken);
@@ -1016,6 +1043,7 @@ namespace DlnaServer.Persistence.Repositories
                 .Select(static a => a.Language!)
                 .Distinct()
                 .OrderBy(static language => language)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetLanguagesAsync))
                 .ToListAsync(cancellationToken);
 
             // Linked subtitle files too, so every language the search can match is one it offers.
@@ -1028,6 +1056,7 @@ namespace DlnaServer.Persistence.Repositories
                     .Where(static s => s.Language != null && s.Source != SubtitleSource.Removed)
                     .Select(static s => s.Language!))
                 .OrderBy(static language => language)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetLanguagesAsync))
                 .ToListAsync(cancellationToken);
 
             return new MediaLanguagesDto
@@ -1039,7 +1068,7 @@ namespace DlnaServer.Persistence.Repositories
 
         public Task<int> CountAsync(CancellationToken cancellationToken = default)
         {
-            return _dbContext.Files.CountAsync(cancellationToken);
+            return _dbContext.Files.TagWith(nameof(MediaFileRepository) + "." + nameof(CountAsync)).CountAsync(cancellationToken);
         }
 
         public async Task<LibraryCountsDto> CountByKindAsync(CancellationToken cancellationToken = default)
@@ -1051,6 +1080,7 @@ namespace DlnaServer.Persistence.Repositories
             var byMime = await query
                 .GroupBy(static f => f.Mime)
                 .Select(static g => new { Mime = g.Key, Count = g.Count() })
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(CountByKindAsync))
                 .ToListAsync(cancellationToken);
 
             var video = 0;
@@ -1080,6 +1110,7 @@ namespace DlnaServer.Persistence.Repositories
             // Reached through the visible files, as GetLanguagesAsync does, so a hidden folder's links stay hidden.
             var subtitles = await query
                 .SelectMany(static f => f.SubtitleFiles)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(CountByKindAsync))
                 .CountAsync(static s => s.Source != SubtitleSource.Removed, cancellationToken);
 
             return new LibraryCountsDto
@@ -1108,6 +1139,7 @@ namespace DlnaServer.Persistence.Repositories
 
             return _dbContext.Files
                 .AsNoTracking()
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(AnyUnderPathAsync))
                 .AnyAsync(
                     f => string.Compare(f.FullPath, lower) > 0 && string.Compare(f.FullPath, upper) < 0,
                     cancellationToken);
@@ -1126,7 +1158,9 @@ namespace DlnaServer.Persistence.Repositories
 
             var storedIds = await InsertAsync(files, cancellationToken);
 
-            return await ProjectFiles(f => storedIds.Contains(f.PublicId)).ToListAsync(cancellationToken);
+            return await ProjectFiles(f => storedIds.Contains(f.PublicId))
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(AddRangeAsync))
+                .ToListAsync(cancellationToken);
         }
 
         public async Task<int> AddRangeReturningCountAsync(
@@ -1242,11 +1276,13 @@ namespace DlnaServer.Persistence.Repositories
                 .AsNoTracking()
                 .Where(t => t.MediaFile != null && publicIds.Contains(t.MediaFile.PublicId))
                 .Select(static t => t.FilePath)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(RemoveByPublicIdsAsync))
                 .ToListAsync(cancellationToken);
 
             // Metadata, subtitles and the thumbnail follow by cascade, configured on the relationships.
             var removed = await _dbContext.Files
                 .Where(f => publicIds.Contains(f.PublicId))
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(RemoveByPublicIdsAsync))
                 .ExecuteDeleteAsync(cancellationToken);
 
             return (removed, abandoned);
@@ -1270,6 +1306,7 @@ namespace DlnaServer.Persistence.Repositories
             return await _dbContext.Directories
                 .AsNoTracking()
                 .Where(d => wanted.Contains(d.PublicId))
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(ResolveDirectoryKeysAsync))
                 .ToDictionaryAsync(static d => d.PublicId, static d => d.Id, cancellationToken);
         }
 
@@ -1413,6 +1450,7 @@ namespace DlnaServer.Persistence.Repositories
             // operator had cleared individually would otherwise stay absent and look like a failure.
             return _dbContext.Files
                 .Where(static f => f.MetadataStamp != null || f.MetadataFailureCount != 0 || f.IsMetadataSuppressed)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(ClearAllMetadataAsync))
                 .ExecuteUpdateAsync(
                     setters => setters
                         .SetProperty(static f => f.MetadataStamp, static _ => null)
@@ -1425,7 +1463,9 @@ namespace DlnaServer.Persistence.Repositories
         {
             // Only the tag rows. Nothing on the file is touched, so no file is re-probed: this is the
             // action for reclaiming the space after the option is turned off, not for rebuilding.
-            return _dbContext.MediaFileTags.ExecuteDeleteAsync(cancellationToken);
+            return _dbContext.MediaFileTags
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(PurgeAllTagsAsync))
+                .ExecuteDeleteAsync(cancellationToken);
         }
 
         public async Task<int> RecreateAllTagsAsync(CancellationToken cancellationToken = default)
@@ -1436,7 +1476,9 @@ namespace DlnaServer.Persistence.Repositories
             // and nothing would ever re-queue the file to read them again.
             await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
 
-            _ = await _dbContext.MediaFileTags.ExecuteDeleteAsync(cancellationToken);
+            _ = await _dbContext.MediaFileTags
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(RecreateAllTagsAsync))
+                .ExecuteDeleteAsync(cancellationToken);
 
             // Tags can only be read by probing the file, and the probe that reads them is the metadata
             // pass - so recreating tags IS recreating metadata. Clearing the stamp is what re-queues
@@ -1456,7 +1498,9 @@ namespace DlnaServer.Persistence.Repositories
                 awaiting = HiddenPathQuery.ExcludeHiddenFiles(awaiting, excludeFolders);
             }
 
-            var awaitingRead = await awaiting.CountAsync(cancellationToken);
+            var awaitingRead = await awaiting
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(RecreateAllTagsAsync))
+                .CountAsync(cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
 
@@ -1470,10 +1514,13 @@ namespace DlnaServer.Persistence.Repositories
             // One transaction, for the reason RecreateAllTagsAsync gives.
             await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
 
-            _ = await _dbContext.Thumbnails.ExecuteDeleteAsync(cancellationToken);
+            _ = await _dbContext.Thumbnails
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(ClearAllThumbnailsAsync))
+                .ExecuteDeleteAsync(cancellationToken);
 
             var cleared = await _dbContext.Files
                 .Where(static f => f.ThumbnailStamp != null || f.ThumbnailFailureCount != 0 || f.IsThumbnailSuppressed)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(ClearAllThumbnailsAsync))
                 .ExecuteUpdateAsync(
                     setters => setters
                         .SetProperty(static f => f.ThumbnailStamp, static _ => null)
@@ -1514,7 +1561,7 @@ namespace DlnaServer.Persistence.Repositories
             bool isSuppressed,
             CancellationToken cancellationToken)
         {
-            return files.ExecuteUpdateAsync(
+            return files.TagWith(nameof(MediaFileRepository) + "." + nameof(RequeueMetadataAsync)).ExecuteUpdateAsync(
                 setters => setters
                     .SetProperty(static f => f.MetadataStamp, static _ => null)
                     .SetProperty(static f => f.MetadataFailureCount, static _ => 0)
@@ -1554,6 +1601,7 @@ namespace DlnaServer.Persistence.Repositories
         {
             var entity = await _dbContext.Files
                 .Include(static f => f.Thumbnail)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(ResetProcessingAsync))
                 .FirstOrDefaultAsync(f => f.PublicId == publicId, cancellationToken);
 
             if (entity is null)
@@ -1619,6 +1667,7 @@ namespace DlnaServer.Persistence.Repositories
                     SizeInBytes = f.Thumbnail.SizeInBytes,
                     HasStoredContent = f.Thumbnail.Content != null,
                 })
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetThumbnailPageAsync))
                 .ToListAsync(cancellationToken);
         }
 
@@ -1818,6 +1867,7 @@ namespace DlnaServer.Persistence.Repositories
                     ThumbnailFailureCount = f.ThumbnailFailureCount,
                     ThumbnailPublicId = f.Thumbnail != null ? f.Thumbnail.PublicId : null,
                 })
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(SearchAsync))
                 .ToListAsync(cancellationToken);
         }
 
@@ -1846,9 +1896,10 @@ namespace DlnaServer.Persistence.Repositories
 
             _ = await _dbContext.Thumbnails
                 .Where(t => files.Select(static f => f.Id).Contains(t.MediaFileId))
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(ClearThumbnailsAsync))
                 .ExecuteDeleteAsync(cancellationToken);
 
-            var cleared = await files.ExecuteUpdateAsync(
+            var cleared = await files.TagWith(nameof(MediaFileRepository) + "." + nameof(ClearThumbnailsAsync)).ExecuteUpdateAsync(
                 setters => setters
                     .SetProperty(static f => f.ThumbnailStamp, static _ => null)
                     .SetProperty(static f => f.ThumbnailFailureCount, static _ => 0)
@@ -1880,6 +1931,7 @@ namespace DlnaServer.Persistence.Repositories
             // stay gone until the details are rebuilt, which is what Clear means everywhere else here.
             return await _dbContext.MediaFileTags
                 .Where(t => files.Select(static f => f.Id).Contains(t.MediaFileId))
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(ClearTagsAsync))
                 .ExecuteDeleteAsync(cancellationToken);
         }
 
@@ -1901,6 +1953,7 @@ namespace DlnaServer.Persistence.Repositories
 
             _ = await _dbContext.MediaFileTags
                 .Where(t => files.Select(static f => f.Id).Contains(t.MediaFileId))
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(RecreateTagsAsync))
                 .ExecuteDeleteAsync(cancellationToken);
 
             // Tags come only from probing the file, and the probe that reads them is the metadata pass -
@@ -1947,6 +2000,7 @@ namespace DlnaServer.Persistence.Repositories
                 .AsNoTracking()
                 .Where(d => d.PublicId == directoryPublicId)
                 .Select(static d => d.FullPath)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(ResolveScopeAsync))
                 .FirstOrDefaultAsync(cancellationToken);
 
             if (directoryPath is null)

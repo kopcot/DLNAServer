@@ -2,6 +2,7 @@ using System.Data.Common;
 using DlnaServer.Core.Contracts;
 using DlnaServer.Persistence.Entities;
 using DlnaServer.Persistence.Repositories;
+using Microsoft.EntityFrameworkCore;
 
 namespace DlnaServer.UnitTests.Persistence
 {
@@ -81,7 +82,7 @@ namespace DlnaServer.UnitTests.Persistence
 
             await using var reading = _database.CreateContext();
 
-            reading.UploadDevices.Should().ContainSingle(
+            reading.UploadDevices.TagWith("test").Should().ContainSingle(
                 "because a device has exactly one row - the unique index on the fingerprint is what stops "
                 + "a second upload from a known device inserting a duplicate")
                 .Which.UploadCount.Should().Be(4,
@@ -102,7 +103,7 @@ namespace DlnaServer.UnitTests.Persistence
             // Assert
             await using var reading = _database.CreateContext();
 
-            reading.UploadDevices.Should().ContainSingle(
+            reading.UploadDevices.TagWith("test").Should().ContainSingle(
                     "because one device uploaded once")
                 .Which.LastUploadUtc.Should().Be(now.UtcDateTime,
                     "because the time comes from the TimeProvider the rest of the persistence layer uses, "

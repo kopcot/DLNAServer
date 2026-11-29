@@ -100,7 +100,7 @@ namespace DlnaServer.UnitTests.Persistence
                 "because the damaged file was moved aside, not removed");
 
             // Querying through the model proves the rebuilt schema is real, not just that a file exists.
-            var rowCount = await context.ServerInstances.CountAsync(CancellationToken.None);
+            var rowCount = await context.ServerInstances.TagWith("test").CountAsync(CancellationToken.None);
             rowCount.Should().Be(0, "because the rebuilt database has the full schema and is empty");
         }
 
@@ -262,6 +262,7 @@ namespace DlnaServer.UnitTests.Persistence
         {
             var options = new DbContextOptionsBuilder<DlnaDbContext>()
                 .UseSqlite($"Data Source={_databasePath};Cache=Shared;Pooling=True;")
+                .AddInterceptors(UntaggedCommandGuard.Instance)
                 .Options;
 
             return new DlnaDbContext(options);

@@ -170,7 +170,7 @@ namespace DlnaServer.UnitTests.Persistence
             // Assert
             dropped.Should().Be(1,
                 "because a removed marker only exists to keep its file out, and the file is gone");
-            (await context.SubtitleFiles.CountAsync(CancellationToken.None)).Should().Be(0,
+            (await context.SubtitleFiles.TagWith("test").CountAsync(CancellationToken.None)).Should().Be(0,
                 "because nothing is left for the marker to stand for");
         }
 
@@ -248,7 +248,10 @@ namespace DlnaServer.UnitTests.Persistence
             (await LinksOfAsync(subtitles, film)).Select(static l => l.RelativePath).Should().Equal(["film.vtt"],
                 "because a link of an unlisted type, found by name or added by hand, can no longer be served, "
                 + "and the hand-added one going must not keep the still-listed automatic link away");
-            (await context.SubtitleFiles.CountAsync(s => s.Source == SubtitleSource.Removed, CancellationToken.None)).Should().Be(1,
+            (await context.SubtitleFiles
+                    .TagWith("test")
+                    .CountAsync(s => s.Source == SubtitleSource.Removed, CancellationToken.None))
+                .Should().Be(1,
                 "because a removed marker is harmless, and keeps the file out if the type is listed again");
         }
 
@@ -315,6 +318,7 @@ namespace DlnaServer.UnitTests.Persistence
             var mediaFileId = await context.Files
                 .Where(f => f.PublicId == film.PublicId)
                 .Select(static f => f.Id)
+                .TagWith("test")
                 .SingleAsync(CancellationToken.None);
 
             // Pending in the tracker but not in the table, so the repository's lookup misses it and the
@@ -411,6 +415,7 @@ namespace DlnaServer.UnitTests.Persistence
             var mediaFileId = await context.Files
                 .Where(f => f.PublicId == film.PublicId)
                 .Select(static f => f.Id)
+                .TagWith("test")
                 .SingleAsync(CancellationToken.None);
 
             _ = context.SubtitleFiles.Add(new SubtitleFileEntity

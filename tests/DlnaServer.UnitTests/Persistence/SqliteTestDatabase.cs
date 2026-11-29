@@ -23,10 +23,14 @@ namespace DlnaServer.UnitTests.Persistence
             context.Database.Migrate();
         }
 
+        /// <remarks>
+        /// Every context carries <see cref="UntaggedCommandGuard"/>, so any untagged query a test runs fails.
+        /// </remarks>
         public DlnaDbContext CreateContext(params IInterceptor[] interceptors)
         {
             var options = new DbContextOptionsBuilder<DlnaDbContext>()
                 .UseSqlite($"Data Source={_databasePath}")
+                .AddInterceptors(UntaggedCommandGuard.Instance)
                 .AddInterceptors(interceptors)
                 .Options;
 

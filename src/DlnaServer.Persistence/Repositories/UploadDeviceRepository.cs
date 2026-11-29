@@ -26,6 +26,7 @@ namespace DlnaServer.Persistence.Repositories
                 .AsNoTracking()
                 .Where(d => d.Fingerprint == fingerprint)
                 .Select(static d => d.LastDestination)
+                .TagWith(nameof(UploadDeviceRepository) + "." + nameof(GetLastDestinationAsync))
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
@@ -39,6 +40,7 @@ namespace DlnaServer.Persistence.Repositories
             ArgumentNullException.ThrowIfNull(device);
 
             var existing = await _dbContext.UploadDevices
+                .TagWith(nameof(UploadDeviceRepository) + "." + nameof(RecordAsync))
                 .FirstOrDefaultAsync(d => d.Fingerprint == device.Fingerprint, cancellationToken);
             var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
 
