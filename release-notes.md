@@ -18,6 +18,8 @@ If the files really are gone, send `POST /manage/allowNextDeletions` to the medi
 
 Both can also be done from the admin pages: *Allow the next scan to remove them*, under *Removals held back* on *Maintenance*, does the same after a confirming click.
 
+**Slow and failed database commands now say where they came from.** Each entry in `logs/slowQuery.log`, and most database errors in the log, now name the part of the server that sent the command - `MediaFileRepository.SearchAsync`, say. Saving a change is the exception: its error names the table instead. A slow clean-up, bulk change or maintenance step is now written to `logs/slowQuery.log` too, where before it was missed.
+
 Upgrading costs nothing: the index is kept and no rescan is needed.
 
 ## 2.0
