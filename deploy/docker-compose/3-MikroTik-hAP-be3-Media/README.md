@@ -101,14 +101,22 @@ Keep the admin port on the LAN - the server has no login - and keep uploads off.
 
 ## Updating
 
-Stop the container, wait until `/container/print` shows `stopped`, remove it, then re-run the
-`/container/add` line from the script and start it once it is `stopped` again. The new pull gets whatever
-`latest` is now. Mounts and env lists are kept, and so are the database and previews, which live on the USB
-disk.
+The script is safe to import again: each entry it adds is looked for first and skipped when it exists, so a re-import adds only what is missing - which also means an import that stopped halfway, on a wrong bridge or disk name say, can be corrected and run again. `/container/config/set` is the exception: it sets `tmpdir` and `memory-high` to the script's values on every import. That makes a re-import the update path. Stop the container, wait until `/container/print` shows `stopped` - the stop can return before the container has stopped - then remove it and import the script again, which adds the container back with a new pull of whatever `latest` is now and skips everything else:
 
 ```
 /container/stop dlna-server
+/container/print
 /container/remove dlna-server
+/import dlna-server.rsc
+/container/print
+```
+
+Start it once it is `stopped` again (pulled and extracted). Mounts and env lists are kept, and so are the database and previews, which live on the USB disk. The container itself is added again from the script's `/container/add` line, so a container property changed by hand on the router is lost, and one changed in the script arrives.
+
+A re-import does not change an entry that already exists - the veth, its bridge port, a mount or an env entry -, so a value changed there in the script after the first import does not reach the router that way. Set it by hand:
+
+```
+/container/envs/set [find list=dlna key=Dlna__Library__RescanIntervalMinutes] value=30
 ```
 
 ## Upgrading from the earlier script
@@ -121,11 +129,11 @@ The script before 2.0.1114 set the router-wide `registry-url` to GHCR and named 
 /container/print
 ```
 
-Wait until `/container/print` shows `stopped` - the stop can return before the container has stopped - then remove it and add it again with the image's full name:
+Wait until `/container/print` shows `stopped` - the stop can return before the container has stopped - then remove it and import the script again, which adds the container back with the image's full name:
 
 ```
 /container/remove dlna-server
-/container/add name=dlna-server hostname=dlna-server remote-image=ghcr.io/kopcot/dlnaserver:latest interface=veth-dlna root-dir=usb1/containers/dlna mountlists=dlna envlist=dlna user=0:0 start-on-boot=yes logging=yes
+/import dlna-server.rsc
 /container/print
 ```
 
