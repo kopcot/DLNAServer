@@ -322,6 +322,9 @@ namespace DlnaServer.IntegrationTests
 
             var restartsWhileEmpty = _watcher.Restarts;
 
+            // The first build stands in for ExecuteAsync's start, so the pass it asks for is not this test's.
+            var resyncsWhileEmpty = _watcher.Resyncs;
+
             // Act - the share mounts.
             _sourceFolders.IsEmpty = false;
             _time.Advance(TimeSpan.FromSeconds(61));
@@ -332,7 +335,7 @@ namespace DlnaServer.IntegrationTests
                 "because a folder that stays empty must not tear every watcher down each minute");
             _watcher.Restarts.Should().Be(2,
                 "because the watch on the bare mountpoint has to be rebuilt onto the mounted share");
-            _watcher.Resyncs.Should().Be(1,
+            (_watcher.Resyncs - resyncsWhileEmpty).Should().Be(1,
                 "because the files already on the share raise no event, so only a full pass finds them");
         }
 
@@ -343,6 +346,9 @@ namespace DlnaServer.IntegrationTests
             _watcher.AttachNothing = true;
             _sourceFolders.IsMissing = true;
             _service.RefreshWatch();
+
+            // The first build stands in for ExecuteAsync's start, so the pass it asks for is not this test's.
+            var resyncsBeforeTheFolder = _watcher.Resyncs;
 
             // Act - it appears, and the retry a minute later attaches it.
             _watcher.AttachNothing = false;
@@ -355,23 +361,60 @@ namespace DlnaServer.IntegrationTests
 
             // Assert
             _watcher.Restarts.Should().Be(2, "because the retry stops once the folder is watched");
-            _watcher.Resyncs.Should().Be(1,
+            (_watcher.Resyncs - resyncsBeforeTheFolder).Should().Be(1,
                 "because one pass indexes what the folder held when it appeared, and it is asked for once");
         }
 
-        [Test]
-        public void RefreshWatch_ForAConfigurationChange_LeavesThePassToTheConfigurationChange()
+        /// <summary>
+        /// A narrowed or split source folder is re-rooted only by a pass, and nothing else asks for one.
+        /// </summary>
+        [TestCase("/share/Media/Films")]
+        [TestCase("/share/Media", "/share/Music")]
+        public void RefreshWatch_ForASourceFolderChange_RequestsAFullPass(params string[] sourceFolders)
         {
             // Arrange
             _service.RefreshWatch();
+            var resyncsBefore = _watcher.Resyncs;
 
             // Act
-            _options.Library.SourceFolders = ["/share/Media", "/share/Music"];
+            _options.Library.SourceFolders = sourceFolders;
+            _service.RefreshWatch();
             _service.RefreshWatch();
 
             // Assert
-            _watcher.Resyncs.Should().Be(0,
-                "because only the late-folder retry has nothing else to ask for the pass it needs");
+            (_watcher.Resyncs - resyncsBefore).Should().Be(1,
+                "because the settings change re-roots folders only through a pass, and is asked for once");
+        }
+
+        [Test]
+        public void RefreshWatch_ForAnExclusionChange_RequestsAFullPass()
+        {
+            // Arrange
+            _service.RefreshWatch();
+            var resyncsBefore = _watcher.Resyncs;
+
+            // Act
+            _options.Library.ExcludeFolders = ["Private"];
+            _service.RefreshWatch();
+
+            // Assert
+            (_watcher.Resyncs - resyncsBefore).Should().Be(1,
+                "because a folder no longer excluded holds files no event will ever announce");
+        }
+
+        [Test]
+        public void RefreshWatch_WithTheConfigurationUnchanged_RequestsNoPass()
+        {
+            // Arrange
+            _service.RefreshWatch();
+            var resyncsBefore = _watcher.Resyncs;
+
+            // Act
+            _service.RefreshWatch();
+
+            // Assert
+            (_watcher.Resyncs - resyncsBefore).Should().Be(0,
+                "because a tick that rebuilds nothing has nothing new to index");
         }
 
         [Test]

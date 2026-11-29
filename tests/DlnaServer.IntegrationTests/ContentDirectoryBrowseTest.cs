@@ -1,5 +1,7 @@
 using System.Net;
+using System.Threading.Channels;
 using DlnaServer.Core.Configuration;
+using DlnaServer.Core.Contracts.Watching;
 using DlnaServer.Core.Delivery;
 using DlnaServer.Core.Diagnostics;
 using DlnaServer.Core.Dlna;
@@ -10,6 +12,7 @@ using DlnaServer.Host.Diagnostics;
 using DlnaServer.Host.Indexing;
 using DlnaServer.Host.Upnp.Control;
 using DlnaServer.Media;
+using DlnaServer.Media.Watching;
 using DlnaServer.Persistence;
 using DlnaServer.Persistence.Repositories;
 using DlnaServer.Upnp.Soap.ContentDirectory;
@@ -183,6 +186,88 @@ namespace DlnaServer.IntegrationTests
                 "because naming the folder again offers it again");
         }
 
+        /// <summary>
+        /// Narrowing a source folder in the settings lists the narrowed folder at the root with no scan asked for
+        /// by anyone: the watch rebuilt for the new configuration asks for the pass that re-roots it.
+        /// </summary>
+        /// <remarks>
+        /// Runs the watcher's real loop, which ticks every two seconds, over a fake watch that only records the
+        /// resync request. Without that request nothing re-roots the folder, so the root stays empty.
+        /// </remarks>
+        [Test]
+        public async Task Browse_TheRootAfterASourceFolderIsNarrowed_ListsTheNarrowedFolderWithoutAManualScan()
+        {
+            // Arrange
+            var films = Path.Combine(_mediaRoot, "Films");
+            _ = Directory.CreateDirectory(films);
+            CreateFile(Path.Combine("Films", "a.mkv"));
+
+            using (var scope = _provider.CreateScope())
+            {
+                _ = await scope.ServiceProvider.GetRequiredService<ILibraryIndexer>()
+                    .IndexAsync(cancellationToken: CancellationToken.None);
+            }
+
+            var watch = new ResyncRecordingWatch();
+            var readySignal = new DatabaseReadySignal();
+            readySignal.MarkReady();
+
+            using var watcher = new FileWatcherHostedService(
+                watch,
+                _provider.GetRequiredService<IServiceScopeFactory>(),
+                new StaticOptionsMonitor<DlnaOptions>(_options),
+                TimeProvider.System,
+                readySignal,
+                new ServerOwnedFiles(
+                    configurationPath: Path.Combine(_mediaRoot, "config.json"),
+                    databaseConnectionString: $"Data Source={_databasePath}"),
+                _provider.GetRequiredService<ISourceFolderChecker>(),
+                NullLogger<FileWatcherHostedService>.Instance);
+
+            await watcher.StartAsync(cancellationToken: CancellationToken.None);
+            await watch.Started.WaitAsync(TimeSpan.FromSeconds(10));
+
+            // Act
+            _options.Library.SourceFolders = [films];
+            var titles = await WaitForRootTitlesAsync(expected: "Films", timeout: TimeSpan.FromSeconds(20));
+            await watcher.StopAsync(cancellationToken: CancellationToken.None);
+
+            // Assert
+            titles.Should().Equal(["Films"],
+                "because the settings change alone has to re-root the narrowed folder, or a television lists nothing");
+        }
+
+        private async Task<List<string>> WaitForRootTitlesAsync(string expected, TimeSpan timeout)
+        {
+            var deadline = DateTime.UtcNow + timeout;
+            List<string> titles;
+
+            do
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(250));
+
+                using var scope = _provider.CreateScope();
+                var response = await BrowseRootAsync(CreateService(scope));
+                titles = [.. response.Didl.Containers.Select(static container => container.Title)];
+            }
+            while (!titles.Contains(expected, StringComparer.Ordinal) && DateTime.UtcNow < deadline);
+
+            return titles;
+        }
+
+        private ContentDirectoryService CreateService(IServiceScope scope)
+        {
+            return new ContentDirectoryService(
+                scope.ServiceProvider.GetRequiredService<IMediaDirectoryRepository>(),
+                scope.ServiceProvider.GetRequiredService<IMediaFileRepository>(),
+                scope.ServiceProvider.GetRequiredService<ISubtitleRepository>(),
+                new HttpContextAccessor(),
+                new UpnpDeviceRegistry(new NoAddressProvider(), "test", 26852),
+                new MediaCacheBacklog(),
+                new StaticOptionsMonitor<DlnaOptions>(_options),
+                NullLogger<ContentDirectoryService>.Instance);
+        }
+
         private static Task<BrowseResponse> BrowseRootAsync(ContentDirectoryService service)
         {
             return service.Browse(
@@ -228,6 +313,51 @@ namespace DlnaServer.IntegrationTests
             public IDisposable? OnChange(Action<DlnaOptions, string?> listener)
             {
                 return null;
+            }
+        }
+
+        /// <summary>
+        /// A watch that attaches whatever it is given, raises nothing, and keeps a resync request until consumed.
+        /// </summary>
+        private sealed class ResyncRecordingWatch : IFileSystemChangeWatcher
+        {
+            private readonly Channel<FileChangeEvent> _events = Channel.CreateUnbounded<FileChangeEvent>();
+            private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private int _isResyncRequested;
+
+            public ChannelReader<FileChangeEvent> Events => _events.Reader;
+
+            public Task Started => _started.Task;
+
+            public IReadOnlyList<string> Start(
+                IReadOnlyList<string> sourceFolders,
+                IReadOnlyList<string> excludedFolderNames)
+            {
+                _ = _started.TrySetResult();
+
+                return [.. sourceFolders];
+            }
+
+            public IReadOnlyList<string> Restart(
+                IReadOnlyList<string> sourceFolders,
+                IReadOnlyList<string> excludedFolderNames)
+            {
+                return [.. sourceFolders];
+            }
+
+            public bool ConsumeResyncRequest()
+            {
+                return Interlocked.Exchange(ref _isResyncRequested, 0) != 0;
+            }
+
+            public void RequestResync()
+            {
+                _ = Interlocked.Exchange(ref _isResyncRequested, 1);
+            }
+
+            public bool ConsumeRestartRequest()
+            {
+                return false;
             }
         }
 

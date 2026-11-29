@@ -81,5 +81,13 @@ namespace DlnaServer.Host.Indexing
             Message = "{Count} source folder(s) are still missing, empty or unreadable; the watch is left as it is "
                 + "and checked again in a minute")]
         private partial void LogSourceFoldersStillNotReady(int count);
+
+        [LoggerMessage(
+            EventId = 11,
+            Level = LogLevel.Information,
+            Message = "The configured source folders or exclusions changed (now {SourceFolderCount} source folder(s), "
+                + "{ExcludeFolderCount} exclusion(s)); a full scan is requested so a narrowed, split or newly "
+                + "covered folder is indexed and listed without waiting for a file to change")]
+        private partial void LogResyncForConfigurationChange(int sourceFolderCount, int excludeFolderCount);
     }
 }

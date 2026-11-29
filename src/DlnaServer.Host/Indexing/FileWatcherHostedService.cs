@@ -297,6 +297,14 @@ namespace DlnaServer.Host.Indexing
                 return;
             }
 
+            // A narrowed or split source folder is re-rooted only by a pass, and Browse's root lists nothing
+            // for it until then. Asked before the rebuild, so a Restart that throws keeps the request.
+            if (!current.Matches(_watched))
+            {
+                LogResyncForConfigurationChange(current.SourceFolders.Length, current.ExcludeFolders.Length);
+                _watcher.RequestResync();
+            }
+
             // Both assigned BEFORE the rebuild. A Restart that throws part-way used to
             // leave them alone, so every later tick tore down whatever had attached and
             // rebuilt it again - every two seconds, indefinitely, losing events in each
