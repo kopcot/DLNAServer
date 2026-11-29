@@ -41,6 +41,15 @@ namespace DlnaServer.Host.Configuration
 
         public override IConfigurationProvider Build(IConfigurationBuilder builder)
         {
+            // Refused rather than tolerated: the provider watches the file itself, so with this on an edit is
+            // read twice, and whenever the base class's read lands last it blanks every key. A test that waits
+            // for the first reload passes either way - a mutation run showed it - so it is stopped here.
+            if (ReloadOnChange)
+            {
+                throw new InvalidOperationException(
+                    "config.json's provider watches the file itself; leave ReloadOnChange off on its source.");
+            }
+
             EnsureDefaults(builder);
 
             return new LastGoodJsonConfigurationProvider(this);

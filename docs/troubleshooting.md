@@ -75,6 +75,12 @@ If **no** setting is taking effect, read `logs/app.log` from the top. The server
 or parsed but carrying no `Dlna` section - that last one is what a file in the reference server's flat
 layout produces, and it means every setting in the file is being ignored.
 
+If **an edit** to `config.json` is not taking effect, look for what the server wrote when it noticed the
+change: `changed on disc; reading it again`, then either `its values are applied`, or a warning that the
+file was not re-read because it could not be parsed or was missing - the server keeps running on the last
+good values - or that its values were rejected, followed by the validation errors. Fix the file and save it
+again; nothing needs a restart unless the setting itself does.
+
 ## The watcher keeps faulting on a large library
 
 Linux caps how many directories one user can watch with inotify at once (`fs.inotify.max_user_watches`,

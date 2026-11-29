@@ -24,6 +24,8 @@ Both can also be done from the admin pages: *Allow the next scan to remove them*
 
 **A page opened right after saving the settings now shows what you saved**, where it could briefly show the previous values, and if the server cannot apply a save the Settings page now says so instead of *Saved*.
 
+**A mistake made editing `config.json` by hand no longer wipes your settings while the server runs.** If the file no longer reads as JSON, or is missing for a moment when the server notices the change, the server keeps the settings it had and says so in the log, instead of dropping back to its defaults - which took your media folders off your televisions until the file was fixed. The Settings page was not affected.
+
 Upgrading costs nothing: the index is kept and no rescan is needed.
 
 ## 2.0

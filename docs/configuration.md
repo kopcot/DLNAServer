@@ -80,7 +80,12 @@ not obvious from the schema, which is why they are listed rather than left to be
 
 A save on the Settings page reloads the file before the page reports the result, so a page opened next
 already shows what was saved; if the reload fails, the page says the file was saved but not applied. A
-hand edit is picked up by the file watcher a moment after the file changes.
+hand edit is picked up by the file watcher a moment after the file changes. A hand edit that breaks the
+file - JSON that does not parse, or the file missing when the change is noticed - is not applied: the server
+keeps the values from the last good read and says so in `logs/app.log`. A file that parses but holds a
+value validation refuses is applied and refused in the same way, and the server keeps serving the last
+settings that validated until the file is fixed. A file that genuinely contains `{}` is taken as asking
+for defaults.
 
 | Group | Persisted | Applies live | Needs a restart | Refused by validation |
 | --- | --- | --- | --- | --- |

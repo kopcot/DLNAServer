@@ -45,7 +45,10 @@ namespace DlnaServer.Host.Configuration
             {
                 source.Path = path;
                 source.Optional = false;
-                source.ReloadOnChange = true;
+                // Off, and the file is still watched: the provider owns the watch, because the base class's
+                // own one re-reads through a private load that bypasses the last-good protection. On, both
+                // would fire on every edit and the base class's would blank every key again.
+                source.ReloadOnChange = false;
                 source.OnValuesRetained = onValuesRetained;
 
                 // ResolveFileProvider is the whole reason this is not the two-line convenience overload

@@ -198,9 +198,11 @@ namespace DlnaServer.Host
                 TimeProvider.System,
                 initialSourceFolder);
 
-            // The guard above only covers startup, and reloadOnChange makes the same parse failure
-            // reachable at runtime: FileConfigurationProvider.Load(reload: true) rethrows on the file
-            // watcher's thread-pool callback, where nothing catches it, so the process died. An operator
+            // The guard above only covers startup, and watching the file makes the same parse failure
+            // reachable at runtime: the base class's watcher, FileConfigurationProvider.Load(reload: true),
+            // rethrew on its thread-pool callback, where nothing caught it, so the process died. The
+            // provider owns that watch now (see LastGoodJsonConfigurationProvider), and the failure is still
+            // ignored here so the provider answers it with the last good values rather than an exception. An operator
             // editing config.json over SSH with vi - the documented NAS workflow - could do it, and there
             // is no supervisor to restart the server afterwards. An initial failure still stops the
             // server, because coming up on code defaults means the wrong port and the wrong library.
@@ -410,6 +412,9 @@ namespace DlnaServer.Host
             });
 
             var app = builder.Build();
+
+            // The provider was built before logging existed, so it reports a re-read caused by an edit only from here.
+            configurationFile.Logger = app.Services.GetRequiredService<ILogger<LastGoodJsonConfigurationProvider>>();
 
             // Detailed logging follows the file. The switch was captured once from the startup bind and
             // never touched again, so an operator ticking the box on the Settings page saw it saved,

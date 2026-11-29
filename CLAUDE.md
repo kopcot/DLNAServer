@@ -40,17 +40,18 @@ question needs settling, and write nothing into it.
 > them and is gone. On 2026-10-26 the standing decisions moved again, one file each, into `docs/ADR/` - numbered as they were, so standing decision *N* is ADR *N*, padded to four digits, - and section 7b keeps the open work and the traps.
 >
 > **State.** Running on the NAS, working set 563.4 MB → **177.7 MB** after the memory pass, a television
-> plays from it, **1,339 tests at 0 warnings**, no vulnerable packages. **The NAS was last seen on `1.1.0926`**:
+> plays from it, **1,344 tests at 0 warnings**, no vulnerable packages. **The NAS was last seen on `1.1.0926`**:
 > `http://192.168.1.200:26853/admin/about` reported it on 2026-09-27, started from `T:\apps\Dlna-server`, and
 > no redeploy or re-check has been recorded since - so it is behind the current product version. See "Where things stand" in docs/decisions.md section 8. Three `/review-all --full`
 > passes and a deduplication pass have run and everything they raised is closed except the items listed
 > below. The third pass (2026-09-08, whole-tree) found two Blockers in the configuration-reload path -
 > a failed or missing re-read blanked every setting and the next scan cascade-deleted the index, and one
 > invalid value poisoned `IOptionsMonitor` for the life of the process. Both are fixed and covered by
-> tests; see docs/decisions.md section 7 and the `LastGood*` types in `Host/Configuration`. **The first fix
-> covers `IConfigurationRoot.Reload()` and a Settings save, NOT the file watcher's own reload**: measured on
-> 2026-11-29, a hand edit that breaks `config.json` still blanks every `Dlna` key. Open, awaiting the
-> maintainer's decision - docs/decisions.md section 7b, "Open work and traps from the Settings save fix (6zs)".
+> tests; see docs/decisions.md section 7 and the `LastGood*` types in `Host/Configuration`. The first fix
+> covered `IConfigurationRoot.Reload()` and a Settings save but not the file watcher, whose own reload went
+> past the override; since 2026-11-29 (history 6zt) the provider owns its watch and calls its overridden
+> `Load()`, so a hand edit that breaks `config.json`, or deletes it, keeps the last good values too - proved
+> by tests that wait for the real watcher rather than calling `Reload()`.
 >
 > **The migration history was squashed to a single `InitialSchema` on 2026-09-08**, per an explicit
 > decision that this is pre-customer. A deployment carrying an older database will fail to migrate, be
