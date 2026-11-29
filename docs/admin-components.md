@@ -1,6 +1,6 @@
 # Admin UI components - what exists and where it is used
 
-**Last refreshed: 2026-11-28**, by reading `src/DlnaServer.Admin` and `tests/DlnaServer.UiTests` for the removal breaker's Maintenance panel (history section 6zh) and its review fixes (section 6zi).
+**Last refreshed: 2026-11-29**, by reading `src/DlnaServer.Admin/Pages/Settings.razor` and `tests/DlnaServer.UiTests/SettingsPagesTest.cs` for the Settings save result (history section 6zs). The full re-read before it was 2026-11-28, for the removal breaker's Maintenance panel (section 6zh) and its review fixes (section 6zi).
 
 **Stale check:** on every read, compare the date above with today. More than 14 days old, or older than
 the newest commit touching `src/DlnaServer.Admin` (`git log -1 --format=%cs -- src/DlnaServer.Admin`) →
@@ -143,7 +143,7 @@ and structure, never on a styling class, so a reskin is free to change classes -
 | Folder link text is the folder name as its own text node (`normalize-space(text())`) | `FolderList` | `SearchPagesTest` |
 | `a` with the text *Back to folder* and *Download* | Preview | `LibraryPagesTest` |
 | `input#name`, `button` *Search* and *Reset* inside `main` | SearchFiles, SearchFolders (`SearchPanel`) | `SearchPagesTest` |
-| `input#modelName` and `button` *Save* | Settings | `SettingsPagesTest` |
+| `input#modelName` and `button` *Save*, then a result containing *Saved.* - shown only when the saved settings were reloaded and are in use; a save the server could not apply says *Saved to the settings file, but* in a bad `Notice` | Settings | `SettingsPagesTest` |
 | `dt` *Model* followed by its `dd` | About (`MetaRow`) | `SettingsPagesTest` |
 | A panel's `h2` is a direct child of the panel, so `//h2[…]/..` reaches its buttons | `Panel` | `MaintenancePageTest`, `SettingsPagesTest` |
 | *Server* panel: *Restart server* → *Confirm restart* / *Cancel*, and *Stop server* still offered beside it | Maintenance (`ConfirmActionPair`) | `MaintenancePageTest` |
@@ -151,7 +151,7 @@ and structure, never on a styling class, so a reskin is free to change classes -
 | *Show temporarily hidden folders* panel: *Show now* / *Hide now* | TemporarySettings | `SettingsPagesTest` |
 | *Television traffic* panel: *Block* → *Unblock now*, and a `p` starting *Blocked until* while blocked | TemporarySettings | `SettingsPagesTest` |
 | "Uploading is switched off" in `main` and no `input[type='file']` while uploads are off | Upload | `UploadPageTest` |
-| No error in the browser console; an interactive page logs `blazor.web.js`'s *WebSocket connected* once its circuit attaches | every page; `App.razor` loads `blazor.web.js` | every fixture's tear-down; `AdminPagesTest`, `LibraryPagesTest` wait for the circuit |
+| No error in the browser console; an interactive page logs `blazor.web.js`'s *WebSocket connected* once its circuit attaches | every page; `App.razor` loads `blazor.web.js` | every fixture's tear-down; `AdminPagesTest`, `LibraryPagesTest` and the Settings save in `SettingsPagesTest` wait for the circuit |
 
 ## The stylesheet
 

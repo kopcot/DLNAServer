@@ -78,6 +78,10 @@ listed it: a scan that does not skip that folder re-ingests every preview as med
 `config.json` is re-read while the server runs, so most edits apply without a restart. The exceptions are
 not obvious from the schema, which is why they are listed rather than left to be discovered.
 
+A save on the Settings page reloads the file before the page reports the result, so a page opened next
+already shows what was saved; if the reload fails, the page says the file was saved but not applied. A
+hand edit is picked up by the file watcher a moment after the file changes.
+
 | Group | Persisted | Applies live | Needs a restart | Refused by validation |
 | --- | --- | --- | --- | --- |
 | `Server.Port` / `Server.AdminPort` | yes | no | yes - the listeners are bound at startup | equal ports, and a missing one |

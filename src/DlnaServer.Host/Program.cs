@@ -335,10 +335,16 @@ namespace DlnaServer.Host
             _ = builder.Services.AddSingleton<IUploadAvailability>(
                 new UploadAvailability(uploadOptions.Enabled));
 
-            // The settings page writes config.json, and the configuration provider watches that file, so
-            // a save is what both persists a change and applies it.
+            // The settings page writes config.json and reloads the configuration from it, so a save is what both
+            // persists a change and applies it - before the page reports it, not whenever the file watcher fires.
+            // Only the config.json provider: the builder has already loaded it, so it exists by now.
+            var configurationFile = ((IConfigurationRoot)builder.Configuration).Providers
+                .OfType<LastGoodJsonConfigurationProvider>()
+                .Single();
             _ = builder.Services.AddSingleton<ISettingsWriter>(provider => new SettingsWriter(
                 configurationPath,
+                configurationFile,
+                provider.GetRequiredService<LastGoodDlnaOptionsMonitor>(),
                 provider.GetRequiredService<TimeProvider>(),
                 provider.GetRequiredService<ILogger<SettingsWriter>>()));
 

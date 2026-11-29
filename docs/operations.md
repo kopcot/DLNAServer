@@ -139,8 +139,9 @@ Thumbnails are addressed by the **thumbnail's** own identifier
 `Thumbnails.PublicId`, and passing the file's identifier produces a 404 that looks exactly like a
 thumbnail that has not been generated yet. An image with no thumbnail yet is shown as its own preview.
 
-**Settings are written to `config.json`**, which the configuration provider watches — so a save both
-persists the change and applies it. The previous file is copied aside first. Settings that cannot take
+**Settings are written to `config.json`**, and the save reloads that file before the page reports the
+result - so a save both persists the change and applies it, and a page opened next shows it. A reload that
+fails is reported on the page as saved but not applied; the file watcher and the next start read it again. The previous file is copied aside first. Settings that cannot take
 effect until a restart (the two ports, and the cache's total budget) say so on the page rather than
 implying otherwise.
 

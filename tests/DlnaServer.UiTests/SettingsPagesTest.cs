@@ -68,6 +68,13 @@ namespace DlnaServer.UiTests
         /// <remarks>
         /// The model name rather than the friendly name, which the test Host sets through the environment -
         /// and the environment wins over the file. Writes only the test Host's temporary config.json.
+        /// <para>
+        /// Acts only once the circuit is connected. A first attempt made while it was attaching could save the old
+        /// value and show <i>Saved.</i>; the retry then found that message still there next to the value it had just
+        /// typed, counted itself done before its own save had run, and navigated away - the page re-opened on the
+        /// old value. Measured on Windows with the save itself already fixed: 2 failures in 40 runs, each in a run that
+        /// took 4 s or more where the others took 1 to 2 s - the retry's 3-second attempt timeout.
+        /// </para>
         /// </remarks>
         [Test]
         public void Save_ChangedModelName_PersistsAndShowsOnAbout()
@@ -76,6 +83,7 @@ namespace DlnaServer.UiTests
             const string modelName = "UiTest model";
             var modelInput = By.Id("modelName");
             Browser.Open(path: "/admin/settings");
+            Browser.AssertCircuitWithoutError();
 
             // Act
             // The input is read back as well: a save racing the circuit's first render saves the old value.

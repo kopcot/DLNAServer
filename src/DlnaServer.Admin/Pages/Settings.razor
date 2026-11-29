@@ -708,11 +708,16 @@
                 Options.CurrentValue.Library.SubtitleFileExtensions.Keys,
                 _edited.Library.SubtitleFileExtensions.Keys);
 
-            await Writer.SaveAsync(_edited, CancellationToken.None);
+            var isApplied = await Writer.SaveAsync(_edited, CancellationToken.None);
 
-            _failed = false;
-            _message = "Saved. The settings were reloaded straight away; the ones marked as needing a "
-                + "restart take effect the next time the server starts.";
+            // Not applied is still saved: the file holds the edit, and the server reads it again later.
+            _failed = !isApplied;
+            _message = isApplied
+                ? "Saved. The settings were reloaded straight away; the ones marked as needing a "
+                    + "restart take effect the next time the server starts."
+                : "Saved to the settings file, but the server could not apply it straight away and is still "
+                    + "running on the previous settings - the server log says why. The file is read again "
+                    + "when it next changes and when the server starts.";
 
             if (removedSubtitleTypes.Count > 0)
             {

@@ -22,6 +22,8 @@ Both can also be done from the admin pages: *Allow the next scan to remove them*
 
 **Slow and failed database commands now say where they came from.** Each entry in `logs/slowQuery.log`, and most database errors in the log, now name the part of the server that sent the command - `MediaFileRepository.SearchAsync`, say. Saving a change is the exception: its error names the table instead. A slow clean-up, bulk change or maintenance step is now written to `logs/slowQuery.log` too, where before it was missed.
 
+**A page opened right after saving the settings now shows what you saved**, where it could briefly show the previous values, and if the server cannot apply a save the Settings page now says so instead of *Saved*.
+
 Upgrading costs nothing: the index is kept and no rescan is needed.
 
 ## 2.0

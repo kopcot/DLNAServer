@@ -22,22 +22,30 @@ namespace DlnaServer.Host.Configuration
         private readonly SemaphoreSlim _saveGate = new(1, 1);
 
         private readonly string _configurationPath;
+        private readonly IConfigurationProvider _configurationFile;
+        private readonly LastGoodDlnaOptionsMonitor _options;
         private readonly TimeProvider _timeProvider;
         private readonly ILogger<SettingsWriter> _logger;
 
         public SettingsWriter(
             string configurationPath,
+            IConfigurationProvider configurationFile,
+            LastGoodDlnaOptionsMonitor options,
             TimeProvider timeProvider,
             ILogger<SettingsWriter> logger)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(configurationPath);
+            ArgumentNullException.ThrowIfNull(configurationFile);
+            ArgumentNullException.ThrowIfNull(options);
 
             _configurationPath = configurationPath;
+            _configurationFile = configurationFile;
+            _options = options;
             _timeProvider = timeProvider;
             _logger = logger;
         }
 
-        public async Task SaveAsync(DlnaOptions options, CancellationToken cancellationToken = default)
+        public async Task<bool> SaveAsync(DlnaOptions options, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(options);
 
@@ -63,6 +71,8 @@ namespace DlnaServer.Host.Configuration
                 File.Move(temporaryPath, _configurationPath, overwrite: true);
 
                 LogSaved(_configurationPath);
+
+                return ApplySavedFile();
             }
             finally
             {
@@ -127,6 +137,61 @@ namespace DlnaServer.Host.Configuration
                 // it because the previous file could not be copied would be the more surprising outcome.
                 LogBackupFailed(exception.Message);
             }
+        }
+
+        /// <summary>
+        /// Reloads the configuration from the file just written, and reports whether the options now served
+        /// are the ones it holds.
+        /// </summary>
+        /// <remarks>
+        /// The provider's own file watcher reloads too, but on a timer after the event - so a page opened right
+        /// after a save read the previous settings, which is what the Settings page's UI test caught. This calls
+        /// the <c>config.json</c> provider's public <see cref="IConfigurationProvider.Load"/> - the overridden one
+        /// that keeps the last good values on a failed read - and only that provider: its reload token raises the
+        /// root's, which evicts the options cache, while <c>appsettings.json</c> and the environment are left alone,
+        /// so a fault in either cannot report this save as not applied. The watcher's later reload then reads the
+        /// same file again and changes nothing; every <c>OnChange</c> consumer compares values or assigns, so the
+        /// second notification is harmless.
+        /// <para>
+        /// A failure here does not fail the save: the file is written and the backup taken, the watcher and the
+        /// next start read it again, and reporting "not saved" for a file that was saved would be the lie.
+        /// </para>
+        /// </remarks>
+        private bool ApplySavedFile()
+        {
+            Exception? failure = null;
+
+            try
+            {
+                _configurationFile.Load();
+            }
+            catch (Exception exception)
+            {
+                // Anything a provider or an OnChange listener throws ends up here - OptionsMonitor rebinds inside
+                // the change callback, so a validation failure does too. No narrower filter is complete.
+                failure = exception;
+            }
+
+            // Read first: IsCurrentValid reports the outcome of the most recent read.
+            _ = _options.CurrentValue;
+
+            if (!_options.IsCurrentValid)
+            {
+                LogReloadServesLastGood(failure);
+
+                return false;
+            }
+
+            if (failure is not null)
+            {
+                LogReloadFailed(failure);
+
+                return false;
+            }
+
+            LogReloadConfirmed();
+
+            return true;
         }
     }
 }
