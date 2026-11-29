@@ -14,9 +14,9 @@ these packages and, for SkiaSharp and SQLite, their native libraries.
 | CommunityToolkit.HighPerformance | 8.4.2 | MIT |
 | Microsoft.EntityFrameworkCore.Design | 9.0.23 | MIT |
 | Microsoft.EntityFrameworkCore.Sqlite | 9.0.23 | MIT |
-| Microsoft.Extensions.Caching.Memory | 10.0.14 | MIT |
-| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.14 | MIT |
-| Microsoft.Extensions.Logging.Abstractions | 10.0.14 | MIT |
+| Microsoft.Extensions.Caching.Memory | 10.0.15 | MIT |
+| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.15 | MIT |
+| Microsoft.Extensions.Logging.Abstractions | 10.0.15 | MIT |
 | MetadataExtractor | 2.9.3 | Apache-2.0 |
 | Serilog.AspNetCore | 10.0.0 | Apache-2.0 |
 | Serilog.Sinks.File | 7.0.0 | Apache-2.0 |
