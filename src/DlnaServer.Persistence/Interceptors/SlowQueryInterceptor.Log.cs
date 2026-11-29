@@ -5,7 +5,7 @@ namespace DlnaServer.Persistence.Interceptors
         [LoggerMessage(
             EventId = 1,
             Level = LogLevel.Warning,
-            Message = "Slow database command: {ElapsedMilliseconds:F1} ms (threshold {ThresholdMilliseconds} ms) - {CommandText}")]
+            Message = "Slow database command: {ElapsedMilliseconds:F1} ms (threshold {ThresholdMilliseconds} ms): {CommandText}")]
         private partial void LogSlowQuery(double elapsedMilliseconds, int thresholdMilliseconds, string commandText);
     }
 }

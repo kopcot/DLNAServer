@@ -630,7 +630,7 @@ Checked field by field against `Reference/.../Program.cs`. Differences that matt
 | `EnableSensitiveDataLogging` | `true` | Deliberately **not** enabled | Divergence, see below |
 | Separate `sqliteLog.txt` | Optional, logs every DB message | Not implemented | Deliberate - the slow-query log covers the useful case |
 | Commands tagged with their origin | No | Every LINQ query, `ExecuteUpdate`, `ExecuteDelete` and raw statement starts with `-- Class.Method`; `SaveChanges`, transactions, migrations and connection PRAGMAs cannot be tagged | **Added** 2026-11-29 - [ADR 0041](ADR/0041-database-commands-tagged-with-class-and-method.md). Every command as it runs: the `Logging:LogLevel` override in `troubleshooting.md` |
-| Slow bulk statements | Logged | `SlowQueryInterceptor` did not override `NonQueryExecutedAsync`, so a slow `ExecuteUpdate`, `ExecuteDelete` or `ExecuteSqlRaw` was never logged | **Fixed** 2026-11-29 |
+| Slow bulk statements | Not logged - its `PerformanceInterceptor` overrides only `ReaderExecuted`/`ReaderExecutedAsync` | `SlowQueryInterceptor` did not override `NonQueryExecutedAsync`, so a slow `ExecuteUpdate`, `ExecuteDelete` or `ExecuteSqlRaw` was never logged | **Fixed** 2026-11-29 |
 
 **The dead-setting bug was mine.** `SlowQueryThresholdInMilliseconds` was declared, documented and read by
 nothing - exactly the defect class I flagged in the reference, whose `PRAGMA cache_size` setting was always
@@ -792,7 +792,7 @@ licence and points at the file rather than reproducing its text.
   clipped by its own panel and puts a scrollbar on it. And a fixed box needs real offsets: left at its static
   position it stays where the value was when the page was laid out, so it vanished once the page scrolled.
   Since 2026-11-10 `.tech::after` is anchored to its value with CSS anchor positioning.
-- **Every EF Core query is tagged `.TagWith(nameof(Class) + "." + nameof(Method))`, immediately before its terminal call**, naming the method that holds the call; raw SQL carries the same text as a `-- Class.Method` line. Never tag a shared query builder - EF writes each `TagWith` as its own line, so every caller would get two. `SaveChanges`, transactions, migrations and the raw-connection PRAGMAs are excluded ([ADR 0041](ADR/0041-database-commands-tagged-with-class-and-method.md)). `UntaggedCommandGuard` on the unit-test contexts fails an untagged query - test code tags its own reads `test` - and `QueryTagTest` pins the text.
+- **Every EF Core query is tagged `.TagWith(nameof(Class) + "." + nameof(Method))`, immediately before its terminal call**, naming the method that holds the call; raw SQL carries the same text as a `-- Class.Method` line. Never tag a shared query builder - EF writes each `TagWith` as its own line, so every caller would get two. `SaveChanges`, transactions, migrations and the raw-connection PRAGMAs are excluded ([ADR 0041](ADR/0041-database-commands-tagged-with-class-and-method.md)). `UntaggedCommandGuard` on the unit- and integration-test contexts fails an untagged query - test code tags its own reads `test` - and `QueryTagTest` pins the text.
 - **SOAP operation parameters are PascalCase.** SoapCore binds each argument from the body element of the
   same name and renderers send `<ObjectID>`; camelCase names bind nothing and every argument arrives null.
   This is the one place the usual camelCase convention is deliberately broken.
@@ -1461,7 +1461,7 @@ second traps list comes from the 2026-09-08 fix pass (section 6i), not from anyt
 
 ### Open work from the query tags (6zl)
 
-**`UntaggedCommandGuard` sits on the unit-test contexts only.** The integration tests wire `AddDlnaPersistence` without it, so a new query that only an integration test runs is not caught untagged; the coverage check that found none in 6zl was a one-off. Closing it means letting `AddDlnaPersistence` take extra interceptors and registering the guard in the integration fixtures - a change to a production signature, left for the maintainer. Raised by the devil's advocate of 6zl, as was the helper-level tag in [ADR 0041](ADR/0041-database-commands-tagged-with-class-and-method.md).
+~~**`UntaggedCommandGuard` sits on the unit-test contexts only.**~~ **Closed 2026-11-29 (6zm), with no production signature changed.** The integration fixtures register persistence through `AddGuardedDlnaPersistence`, which calls `AddDlnaPersistence` and appends the guard with `ConfigureDbContext<DlnaDbContext>` - EF 9 applies that to the pooled context's options, `AddInterceptors` appends rather than replaces, and `GuardedPersistenceTest` pins both. The only production-side change is an `InternalsVisibleTo` for `DlnaServer.IntegrationTests`, which `DlnaDbContext` being internal needs; the guard is compiled into the integration tests as a linked file. The premise this entry recorded - that closing it needed a production signature - was wrong. The integration tests send no query of their own, so none needed a `test` tag.
 
 ### Open work from the W review fixes (6zf, 6zg)
 
@@ -2148,7 +2148,7 @@ Noticed while working through item 0. The duration and bitrate formatting are no
   and video. Thumbnails do log, but `LogThumbnailCreated` fires for an *adopted* thumbnail too, because
   `MediaProcessor` short-circuits on `Describe` and the caller cannot tell adoption from generation - so
   a first pass over an already-previewed library claims to have created every thumbnail in it.
-- **The slow-query log has no dedicated file.** `SlowQueryInterceptor` logs at Warning through the normal
+- ~~**The slow-query log has no dedicated file.**~~ **Since closed** (checked 2026-11-29, 6zm): `Program.cs` writes the interceptor's category to `logs/slowQuery.log` through a `WriteTo.Logger` sub-logger filtered on `SlowQueryLogCategory`, monthly, size-capped, five files, and keeps it out of `app.log`. The original entry: `SlowQueryInterceptor` logs at Warning through the normal
   `ILogger`, and the Serilog configuration has exactly two file sinks and no filter, so slow queries land
   interleaved in `logs/app.log`. This contradicts the interceptor's own XML doc, which explains why the
   reference's dedicated monthly file "proved its worth". The reference builds a standalone

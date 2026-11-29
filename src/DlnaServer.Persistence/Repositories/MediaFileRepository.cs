@@ -783,7 +783,9 @@ namespace DlnaServer.Persistence.Repositories
                     Value = tag.Value,
                 };
 
-            return await query.TagWith(nameof(MediaFileRepository) + "." + nameof(GetTagsAsync)).ToListAsync(cancellationToken);
+            return await query
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetTagsAsync))
+                .ToListAsync(cancellationToken);
         }
 
         public Task<ThumbnailDto?> GetThumbnailByPublicIdAsync(
@@ -911,16 +913,20 @@ namespace DlnaServer.Persistence.Repositories
 
             if (metadataFailed)
             {
-                _ = await files.TagWith(nameof(MediaFileRepository) + "." + nameof(RecordProcessingFailureAsync)).ExecuteUpdateAsync(
-                    setters => setters.SetProperty(f => f.MetadataFailureCount, f => f.MetadataFailureCount + 1),
-                    cancellationToken);
+                _ = await files
+                    .TagWith(nameof(MediaFileRepository) + "." + nameof(RecordProcessingFailureAsync))
+                    .ExecuteUpdateAsync(
+                        setters => setters.SetProperty(f => f.MetadataFailureCount, f => f.MetadataFailureCount + 1),
+                        cancellationToken);
             }
 
             if (thumbnailFailed)
             {
-                _ = await files.TagWith(nameof(MediaFileRepository) + "." + nameof(RecordProcessingFailureAsync)).ExecuteUpdateAsync(
-                    setters => setters.SetProperty(f => f.ThumbnailFailureCount, f => f.ThumbnailFailureCount + 1),
-                    cancellationToken);
+                _ = await files
+                    .TagWith(nameof(MediaFileRepository) + "." + nameof(RecordProcessingFailureAsync))
+                    .ExecuteUpdateAsync(
+                        setters => setters.SetProperty(f => f.ThumbnailFailureCount, f => f.ThumbnailFailureCount + 1),
+                        cancellationToken);
             }
         }
 
@@ -1068,7 +1074,9 @@ namespace DlnaServer.Persistence.Repositories
 
         public Task<int> CountAsync(CancellationToken cancellationToken = default)
         {
-            return _dbContext.Files.TagWith(nameof(MediaFileRepository) + "." + nameof(CountAsync)).CountAsync(cancellationToken);
+            return _dbContext.Files
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(CountAsync))
+                .CountAsync(cancellationToken);
         }
 
         public async Task<LibraryCountsDto> CountByKindAsync(CancellationToken cancellationToken = default)
@@ -1561,12 +1569,14 @@ namespace DlnaServer.Persistence.Repositories
             bool isSuppressed,
             CancellationToken cancellationToken)
         {
-            return files.TagWith(nameof(MediaFileRepository) + "." + nameof(RequeueMetadataAsync)).ExecuteUpdateAsync(
-                setters => setters
-                    .SetProperty(static f => f.MetadataStamp, static _ => null)
-                    .SetProperty(static f => f.MetadataFailureCount, static _ => 0)
-                    .SetProperty(f => f.IsMetadataSuppressed, _ => isSuppressed),
-                cancellationToken);
+            return files
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(RequeueMetadataAsync))
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(static f => f.MetadataStamp, static _ => null)
+                        .SetProperty(static f => f.MetadataFailureCount, static _ => 0)
+                        .SetProperty(f => f.IsMetadataSuppressed, _ => isSuppressed),
+                    cancellationToken);
         }
 
         public Task<int> ClearMetadataAsync(
@@ -1899,16 +1909,18 @@ namespace DlnaServer.Persistence.Repositories
                 .TagWith(nameof(MediaFileRepository) + "." + nameof(ClearThumbnailsAsync))
                 .ExecuteDeleteAsync(cancellationToken);
 
-            var cleared = await files.TagWith(nameof(MediaFileRepository) + "." + nameof(ClearThumbnailsAsync)).ExecuteUpdateAsync(
-                setters => setters
-                    .SetProperty(static f => f.ThumbnailStamp, static _ => null)
-                    .SetProperty(static f => f.ThumbnailFailureCount, static _ => 0)
-                    .SetProperty(f => f.IsThumbnailSuppressed, _ => isSuppressed)
+            var cleared = await files
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(ClearThumbnailsAsync))
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(static f => f.ThumbnailStamp, static _ => null)
+                        .SetProperty(static f => f.ThumbnailFailureCount, static _ => 0)
+                        .SetProperty(f => f.IsThumbnailSuppressed, _ => isSuppressed)
 
-                    // Only a recreate forces generation. Suppressing wants no thumbnail at all, so
-                    // marking it would leave the flag standing for whenever it is un-suppressed.
-                    .SetProperty(f => f.IsThumbnailRebuildForced, _ => !isSuppressed),
-                cancellationToken);
+                        // Only a recreate forces generation. Suppressing wants no thumbnail at all, so
+                        // marking it would leave the flag standing for whenever it is un-suppressed.
+                        .SetProperty(f => f.IsThumbnailRebuildForced, _ => !isSuppressed),
+                    cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
 

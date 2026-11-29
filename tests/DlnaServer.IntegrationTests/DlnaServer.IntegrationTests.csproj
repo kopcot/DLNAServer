@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Version>1.1.1128</Version>
+    <Version>1.1.1129</Version>
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
 
@@ -27,6 +27,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\DlnaServer.Host\DlnaServer.Host.csproj" />
+  </ItemGroup>
+
+  <!-- The unit tests' guard, so a query only an integration test sends is refused untagged too (ADR 0041). -->
+  <ItemGroup>
+    <Compile Include="..\DlnaServer.UnitTests\Persistence\UntaggedCommandGuard.cs" Link="UntaggedCommandGuard.cs" />
   </ItemGroup>
 
   <!-- Captured from the reference server, so the wire format is compared against what it actually

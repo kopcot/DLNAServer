@@ -49,7 +49,7 @@ namespace DlnaServer.IntegrationTests
             _ = services.AddLogging();
             _ = services.AddSingleton(TimeProvider.System);
             _ = services.AddSingleton<ITemporaryFolderVisibility, TemporaryFolderVisibility>();
-            _ = services.AddDlnaPersistence($"Data Source={_databasePath}");
+            _ = services.AddGuardedDlnaPersistence($"Data Source={_databasePath}");
             _ = services.AddDlnaMedia();
             _ = services.AddScoped<ILibraryIndexer, LibraryIndexer>();
             _ = services.AddSingleton<ILibraryChangeSignal, LibraryChangeSignal>();

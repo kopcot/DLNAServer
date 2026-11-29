@@ -57,7 +57,8 @@ namespace DlnaServer.UnitTests.Persistence
 
             // Assert
             capture.FirstLinesOf(CommandSource.LinqQuery).Should().StartWith("-- MediaFileRepository.GetByPathAsync",
-                "because a read is tagged with the repository method that sent it");
+                "because a read is tagged with the repository method that sent it - StartWith, not Equal, "
+                + "because ResetCacheExclusionAsync and RemoveByPublicIdsAsync send reads of their own after it");
             capture.FirstLinesOf(CommandSource.ExecuteUpdate).Should().Equal(
                 ["-- MediaFileRepository.ResetCacheExclusionAsync"],
                 "because an ExecuteUpdate is tagged like a read");
