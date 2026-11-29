@@ -43,9 +43,6 @@ Not part of any deployment. Listed for completeness.
 | Selenium.WebDriver | 4.53.0 | Apache-2.0 |
 | coverlet.collector | 10.1.1 | MIT |
 
-`Directory.Packages.props` also pins `Microsoft.AspNetCore.Mvc.Testing` 8.0.11, but no project references
-it and no lock file resolves it, so nothing here uses it and it is not listed.
-
 ## Two that are not simply permissive
 
 **Xabe.FFmpeg** is dual-licensed and its free tier is non-commercial; a commercial deployment needs a

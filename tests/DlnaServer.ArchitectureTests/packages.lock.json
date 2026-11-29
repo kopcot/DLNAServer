@@ -452,8 +452,8 @@
       "dlnaserver.admin": {
         "type": "Project",
         "dependencies": {
-          "DlnaServer.Core": "[1.1.1128, )",
-          "DlnaServer.Persistence": "[1.1.1128, )"
+          "DlnaServer.Core": "[1.1.1129, )",
+          "DlnaServer.Persistence": "[1.1.1129, )"
         }
       },
       "dlnaserver.core": {
@@ -464,9 +464,9 @@
         "dependencies": {
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
           "DlnaServer.Admin": "[2.0.1128, )",
-          "DlnaServer.Core": "[1.1.1128, )",
+          "DlnaServer.Core": "[1.1.1129, )",
           "DlnaServer.Media": "[1.1.1114, )",
-          "DlnaServer.Persistence": "[1.1.1128, )",
+          "DlnaServer.Persistence": "[1.1.1129, )",
           "DlnaServer.Upnp": "[1.1.1017, )",
           "Microsoft.Extensions.Caching.Memory": "[10.0.14, )",
           "Serilog.AspNetCore": "[10.0.0, )",
@@ -477,7 +477,7 @@
       "dlnaserver.media": {
         "type": "Project",
         "dependencies": {
-          "DlnaServer.Core": "[1.1.1128, )",
+          "DlnaServer.Core": "[1.1.1129, )",
           "MetadataExtractor": "[2.9.3, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.14, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.14, )",
@@ -490,7 +490,7 @@
       "dlnaserver.persistence": {
         "type": "Project",
         "dependencies": {
-          "DlnaServer.Core": "[1.1.1128, )",
+          "DlnaServer.Core": "[1.1.1129, )",
           "Microsoft.EntityFrameworkCore.Sqlite": "[9.0.23, )",
           "SQLitePCLRaw.lib.e_sqlite3": "[3.53.3, )"
         }
@@ -498,7 +498,7 @@
       "dlnaserver.upnp": {
         "type": "Project",
         "dependencies": {
-          "DlnaServer.Core": "[1.1.1128, )",
+          "DlnaServer.Core": "[1.1.1129, )",
           "SoapCore": "[1.2.1.18, )"
         }
       },
