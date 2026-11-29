@@ -1535,6 +1535,7 @@ Each says why, so none of it is re-derived as a fresh discovery.
   holds a handful of rows and costs nothing in write amplification during a first fill. Decide it with
   the two `EXPLAIN QUERY PLAN` statements W9 already requires rather than adding schema blind. Adding a
   migration is safe - see the next item.
+  W9 was closed on 2026-11-29 (6zq) without deciding this one; it stays open on its own and wants its own plan.
 - **A third migration applies cleanly; the docs used to imply otherwise.** `DatabaseInitializer` only
   takes the move-aside-and-rebuild path on `SQLITE_CORRUPT`/`SQLITE_NOTADB` (`IsCorruption`). A
   post-squash NAS database gets an ordinary `MigrateAsync` - no data loss, no `PublicId` regeneration, no
@@ -1565,7 +1566,7 @@ Each says why, so none of it is re-derived as a fresh discovery.
 
 ### Open work inherited from those documents
 
-**Only W9 and W10 are left here, and both need a database rather than a patch.** The dead preview player
+**Only W10 is left here, and it needs a database rather than a patch.** W9 was closed on 2026-11-29 (section 6zq). The dead preview player
 that sat in this list was fixed the same day - section 6h.
 
 - **W10. The subtitle sync reads every link on every scan. A MEASUREMENT** (added 2026-09-26,
@@ -1581,32 +1582,7 @@ that sat in this list was fixed the same day - section 6h.
   `Id`s first and then filters `SubtitleFiles` on `MediaFileId`, which its unique index leads with, so no
   join order can make it scan.
 
-- **W9. The two `Language` indexes may be dead weight. A MEASUREMENT.** Both exist -
-  `IX_AudioStreams_Language` and `IX_SubtitleStreams_Language`, one per stream table. Run these against
-  a real database; **if neither plan names an index, drop both in a NEW migration** rather than editing a
-  generated one:
-  ```sql
-  EXPLAIN QUERY PLAN
-  SELECT DISTINCT a.Language FROM Files f
-  JOIN AudioStreams a ON a.MediaFileId = f.Id WHERE a.Language IS NOT NULL;
-
-  EXPLAIN QUERY PLAN
-  SELECT f.Id FROM Files f WHERE EXISTS (
-    SELECT 1 FROM AudioStreams a
-    WHERE a.MediaFileId = f.Id AND a.Language IS NOT NULL AND a.Language IN ('eng','kor'));
-  ```
-  The migration, should the plans come back with `SCAN`: `dotnet ef migrations add DropLanguageIndexes
-  --project src/DlnaServer.Persistence` (no `--startup-project`), body `DROP INDEX IX_AudioStreams_Language`
-  and `DROP INDEX IX_SubtitleStreams_Language`. Nothing is dropped on speculation - the search page's
-  language filters read both columns.
-
-  **Still open after the 2026-09-08 squash**, and the squash is why it is worth restating: every other
-  unused index was removed by making `EntityBaseConfiguration`'s `CreatedUtc` index opt-in, so these two
-  are now the only ones in the schema whose keep is in doubt. They survived deliberately. Static analysis
-  during that pass traced every production use and found **no query shape that filters or groups the
-  stream tables by `Language` without first correlating on `MediaFileId`** - which supports dropping them
-  and is still not a query plan. The migration to write, if the plans agree, is now a second one on top
-  of `20260908162737_InitialSchema`.
+- ~~**W9. The two `Language` indexes may be dead weight. A MEASUREMENT.**~~ **Closed 2026-11-29 (history section 6zq): both dropped by the migration `DropLanguageIndexes`, the fourth on top of `20260908162737_InitialSchema`.** The plans were read on a throwaway database built from the migrations and filled with synthetic data (25,000 files, 37,891 audio and 18,570 subtitle tracks), not on a real one, which this item asked for; the maintainer approved the drop on that evidence. SQLite named the indexes in one production query only, `GetLanguagesAsync`, and it ran slower with them - audio 110.7 against 27.3 ms, subtitles 55.1 against 32.6 ms - because it walked every language and looked each stream's file up at random. Both language filters in `SearchAsync` correlate on `MediaFileId` and had the same plan with or without them, as the static analysis of the squash pass had said. The only shape that used an index to advantage was this item's first statement, which leaves out the hidden-folder filter every production listing carries. The numbers are in [performance.md](performance.md) under "Database queries".
 
 **Owed from section 6n (uploading), 2026-09-15:**
 
@@ -1766,7 +1742,7 @@ the cheapest way to ask the question again later.
 **Deploying is not a routine redeploy, for two separate reasons.** The migration squash (6i) means a
 database older than `20260908162737_InitialSchema` fails to migrate, is moved aside as
 `dlna.sqlite.corrupt-<date>_<time>` and rebuilt empty - a full rescan and a new `PublicId` for every file,
-with thumbnails adopted rather than rebuilt. Every migration after `InitialSchema` is additive and costs
+with thumbnails adopted rather than rebuilt. Every migration after `InitialSchema` applies in place - `DropLanguageIndexes` only drops two indexes - and costs
 nothing on top of that. And the config-shaped fixes still want the live checks at
 the end of section 7b's open work, because this project's own rule is that a green suite does not verify
 them. After deploying, About reports the version - that is the quickest confirmation the redeploy took.

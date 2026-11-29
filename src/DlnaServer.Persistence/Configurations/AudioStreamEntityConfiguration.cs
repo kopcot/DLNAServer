@@ -12,9 +12,6 @@ namespace DlnaServer.Persistence.Configurations
 
             // Many per file, like subtitles: a film with several dubs has one row per language. The unique
             // index this replaces was on MediaFileId alone and would have rejected the second track.
-            // The search page's language filter reads distinct languages and then filters on one.
-            _ = builder.HasIndex(static e => e.Language);
-
             _ = builder.HasIndex(static e => new { e.MediaFileId, e.StreamIndex })
                 .IsUnique();
 

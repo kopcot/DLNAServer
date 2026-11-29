@@ -40,7 +40,7 @@ question needs settling, and write nothing into it.
 > them and is gone. On 2026-10-26 the standing decisions moved again, one file each, into `docs/ADR/` - numbered as they were, so standing decision *N* is ADR *N*, padded to four digits, - and section 7b keeps the open work and the traps.
 >
 > **State.** Running on the NAS, working set 563.4 MB → **177.7 MB** after the memory pass, a television
-> plays from it, **1,330 tests at 0 warnings**, no vulnerable packages. **The NAS was last seen on `1.1.0926`**:
+> plays from it, **1,334 tests at 0 warnings**, no vulnerable packages. **The NAS was last seen on `1.1.0926`**:
 > `http://192.168.1.200:26853/admin/about` reported it on 2026-09-27, started from `T:\apps\Dlna-server`, and
 > no redeploy or re-check has been recorded since - so it is behind the current product version. See "Where things stand" in docs/decisions.md section 8. Three `/review-all --full`
 > passes and a deduplication pass have run and everything they raised is closed except the items listed
@@ -57,9 +57,8 @@ question needs settling, and write nothing into it.
 > under `restart: unless-stopped` that is a crash loop, not a self-heal - so the next deploy to the NAS
 > costs a full rescan and regenerates every `PublicId`. Thumbnails are adopted rather than rebuilt.
 >
-> **What is open**, all detailed in section 7b: a steady-state memory reading; the four DIDL fields
-> confirmed on a real television; **W9**, whether the two `Language` indexes earn their keep, which needs
-> two `EXPLAIN QUERY PLAN` statements against a real database; and from 6n, uploading through a real file
+> **What is open**, all detailed in section 7b (W9, the two `Language` indexes, was closed on 2026-11-29 by dropping both, history section 6zq): a steady-state memory reading; the four DIDL fields
+> confirmed on a real television; and from 6n, uploading through a real file
 > picker rather than a scripted post, no cap on a whole batch, and the fact that uploading is the first
 > endpoint letting a LAN device WRITE to the filesystem - which is why it ships off and needs a restart. Three findings from the 2026-09-08 pass
 > were deliberately NOT applied and are recorded where they live: UPnP error 701 for an unknown ObjectID

@@ -54,3 +54,20 @@ place in the application that forces a collection, and only ever on an operator'
 Do **not** pool these payloads. Handing MVC a stream over a rented buffer would let eviction return that
 buffer to the pool while a response is still writing it; GC-owned memory cannot fail that way, because the
 stream holds a reference.
+
+## Database queries
+
+Measured on 2026-11-29 on a throwaway SQLite file built from the repository's own migrations and filled with synthetic data: 25,000 files in 100 folders, 37,891 audio tracks and 18,570 subtitle tracks, `.@__thumb` and `@Recycle` hidden as `DlnaOptionsDefaults` always adds them. Medians of 40 to 200 runs through EF, materialisation included, on a Windows dev box. The NAS's mechanical drives make random lookups dearer than here, so the direction of each result should hold there or widen; that is believed, not measured.
+
+**There is no index on a stream's `Language`.** `IX_AudioStreams_Language` and `IX_SubtitleStreams_Language` were dropped by the migration `DropLanguageIndexes` (history section 6zq). SQLite chose them for one query only, the search page's language lists, and chose a slower plan with them: it walked every non-null language and looked each stream's file up at random, testing the hidden-folder patterns once per stream instead of once per file. The language filters never used them, because they correlate on `MediaFileId` first.
+
+| Query, after `ANALYZE` | with the index | without |
+| --- | --- | --- |
+| `GetLanguagesAsync`, audio | 110.7 ms | 27.3 ms |
+| `GetLanguagesAsync`, subtitles | 55.1 ms | 32.6 ms |
+| `SearchAsync`, audio languages `kor`, `jpn` | 2.4 ms | 2.2 ms, same plan |
+| `SearchAsync`, subtitle language `kor` | 31.3 ms | 27.4 ms, same plan |
+
+With 90 % of the languages set to NULL, where the index is at its most selective, the language lists were still faster without it: 25.8 against 35.8 ms for audio, 21.3 against 23.4 ms for subtitles.
+
+**`HasSubtitleTracks` is `Subtitles.Any()`**, one `EXISTS`, where `Count != 0` compiled to two `COUNT` subqueries. Measured interleaved with a `Count`-to-`Count` control in two runs, it was 2-4 % faster in every listing scenario, about 1 ms of 20-23 ms on the 1,000-row search. CA1860 is disabled on those three lines because it is an in-memory rule.

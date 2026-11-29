@@ -15,7 +15,7 @@ namespace DlnaServer.Persistence.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "9.0.10");
+            modelBuilder.HasAnnotation("ProductVersion", "9.0.23");
 
             modelBuilder.Entity("DlnaServer.Persistence.Entities.AudioStreamEntity", b =>
                 {
@@ -67,8 +67,6 @@ namespace DlnaServer.Persistence.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("Language");
 
                     b.HasIndex("PublicId")
                         .IsUnique();
@@ -395,8 +393,6 @@ namespace DlnaServer.Persistence.Migrations
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("Language");
 
                     b.HasIndex("PublicId")
                         .IsUnique();

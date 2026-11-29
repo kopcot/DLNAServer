@@ -11,9 +11,6 @@ namespace DlnaServer.Persistence.Configurations
             _ = builder.ToTable("SubtitleStreams");
 
             // Many per file, unlike audio and video - the reference stored only the first track.
-            // The search page's language filter reads distinct languages and then filters on one.
-            _ = builder.HasIndex(static e => e.Language);
-
             _ = builder.HasIndex(static e => new { e.MediaFileId, e.StreamIndex })
                 .IsUnique();
 
