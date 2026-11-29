@@ -29,7 +29,16 @@ this repository for `linux/amd64` and `linux/arm64`.
    Formatting erases the disk. The image, its extraction space, the database and the previews all live on
    this disk, because the 512 MB of internal NAND cannot hold them. MikroTik recommends a disk with at
    least 100 MB/s sequential throughput.
-4. **Check the image is public.** The script pulls `ghcr.io/kopcot/dlnaserver:latest` anonymously. A GHCR
+4. **Create the folders the script names**, then check they are there. `tmpdir` extracts the image through `usb1/tmp`, and the database and the logs are mounted from `usb1/dlna/data` and `usb1/dlna/logs`:
+   ```
+   /file/add name=usb1/tmp type=directory
+   /file/add name=usb1/dlna type=directory
+   /file/add name=usb1/dlna/data type=directory
+   /file/add name=usb1/dlna/logs type=directory
+   /file/print where name~"^usb1/(tmp|dlna)"
+   ```
+   The print should list all four. `/file/add` with `type=directory` is on the RouterOS manual's [Files](https://manual.mikrotik.com/docs/system-information-and-utilities/files/) page, which does not say whether a missing parent folder is created - hence `usb1/dlna` on a line of its own. The [Container](https://manual.mikrotik.com/docs/containers/) page says a mount source that does not exist is filled from the image on first use; the image's `/data` and `/app/logs` are empty, so creating the two mount folders first changes nothing the server sees, and a wrong disk name shows up here instead of after the import. The manual says nothing about a missing `tmpdir`. The container's own `root-dir`, `usb1/containers/dlna`, is not created beforehand in the manual's examples either, so it is left to RouterOS.
+5. **Check the image is public.** The script pulls `ghcr.io/kopcot/dlnaserver:latest` anonymously. A GHCR
    package is private until made public; for a private one, set `username` and `password` (a personal
    access token with `read:packages`) under `/container/config`.
 
@@ -52,6 +61,25 @@ Wait until the container's status is `stopped` (pulled and extracted), then star
 Admin pages: `http://192.168.88.2:26853`. Televisions find the server on their own. The first scan of a
 large library takes a while on this CPU.
 
+## After a crash or a router reboot
+
+`start-on-boot=yes` starts the container again when the router starts. A container that stops on its own while the router keeps running stays stopped until you start it: the script sets no restart policy. The current manual lists a `restart-policy` property, but not the RouterOS version that brings it, so the script does not use it.
+
+```
+/container/print
+/log print where topics~"container"
+/container/start dlna-server
+```
+
+`/container/print` shows the status: `S` stopped, `R` running, `F` the image download or extraction failed ([status flags](https://manual.mikrotik.com/docs/cli-reference/container/)). With `logging=yes`, what the server writes to its console is in the RouterOS log under the `container` topic. RouterOS keeps its log in memory unless logging is pointed at a disk, so after a router reboot that log starts empty, and the server's own log files on the disk are the record - one `app<date>.log` and one `error<date>.log` per day:
+
+```
+/file/print where name~"^usb1/dlna/logs/"
+/file/tail usb1/dlna/logs/app20261129.log n=50
+```
+
+Everything the server keeps lives on the USB disk and survives both: the database, `config.json` and the admin pages' data-protection keys in `usb1/dlna/data`, the logs in `usb1/dlna/logs`, the media and its previews in `usb1/media`, and the extracted image in `usb1/containers/dlna`. A restart therefore neither indexes the library from scratch nor regenerates previews. What does not survive is held in memory: the settings on *Temporary*, a television block included. A database the server finds corrupt at startup is moved aside as `dlna.sqlite.corrupt-<date>_<time>` and rebuilt empty, and the next scan fills it again.
+
 ## What the script does, and why
 
 | Setting | Why |
@@ -62,6 +90,14 @@ large library takes a while on this CPU.
 | `memory-high` 768 MiB | Leaves the router its own memory; below ~512 MiB, thumbnailing a large photo fails |
 | `user=0:0` | A disk RouterOS formats is root-owned and RouterOS has no chown, and previews are written beside the media |
 | Periodic rescan every 15 min | Files copied over SMB or by moving the disk are not reliably seen by the file watcher |
+
+## Running as root
+
+`user=0:0` makes the server root inside the container, for the reason in the table above. What that costs: anything that takes over the server process - a flaw in the server itself, or in ffmpeg or SkiaSharp reading a crafted media file - is root inside the container, with root's capabilities and its right to ignore file permissions. Changing or deleting the media is possible on the QNAP too, since that mount is read-write for the media's owner; what root adds is a wider starting point for an attack on the router itself, which is the LAN's gateway.
+
+The QNAP stack in folder 1 runs as `PUID`/`PGID` and adds `cap_drop: ALL` and `no-new-privileges:true`. The RouterOS [container properties](https://manual.mikrotik.com/docs/cli-reference/container/) have neither a capability setting nor a no-new-privileges one, so nothing here takes their place; the script leaves `privileged` at its default. MikroTik's own warning applies: "your RouterOS device is as secure as anything you run in a container".
+
+Keep the admin port on the LAN - the server has no login - and keep uploads off. They ship off, but *Accept uploads* on the Settings page turns them on from any device that reaches the admin port, from the next restart - and a router reboot is one. After an unexpected reboot, check that box is still clear.
 
 ## Updating
 
