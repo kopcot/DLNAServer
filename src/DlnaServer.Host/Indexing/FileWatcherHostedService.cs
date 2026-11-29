@@ -222,9 +222,12 @@ namespace DlnaServer.Host.Indexing
                         // in the same tick bought nothing and cost another two recursive volume walks.
                         // Left unconsumed while a fault restart is backing off: the dead watch keeps
                         // asking, and the rebuild that ends the wait is followed by a pass anyway.
+                        // A pass already waiting in the coalesce window is a full pass too, so the request is left to it
+                        // rather than run between two settings saves.
                         if (!_isFaultRestartPending
                             && _watcher.ConsumeResyncRequest()
                             && !scanned
+                            && _awaitingSinceTimestamp is null
                             && !await RunFullScanAsync(stoppingToken))
                         {
                             // Consuming cleared the request, so a failed pass would otherwise drop it for
@@ -298,11 +301,10 @@ namespace DlnaServer.Host.Indexing
             }
 
             // A narrowed or split source folder is re-rooted only by a pass, and Browse's root lists nothing
-            // for it until then. Asked before the rebuild, so a Restart that throws keeps the request.
+            // for it until then. Scheduled before the rebuild, so a Restart that throws keeps the pass.
             if (!current.Matches(_watched))
             {
-                LogResyncForConfigurationChange(current.SourceFolders.Length, current.ExcludeFolders.Length);
-                _watcher.RequestResync();
+                ScheduleConfigurationPass(current);
             }
 
             // Both assigned BEFORE the rebuild. A Restart that throws part-way used to
@@ -364,6 +366,49 @@ namespace DlnaServer.Host.Indexing
             }
 
             return ready;
+        }
+
+        /// <summary>
+        /// Schedules one pass for a configuration change that can leave the index wrong, through the same
+        /// <see cref="_coalesceQuietPeriod"/> that settled file changes wait on.
+        /// </summary>
+        /// <remarks>
+        /// A pass straight after each save let a narrowing done over several saves delete a group under the
+        /// removal limit between two of them and index it again with new <c>PublicId</c>s; waiting for the saves
+        /// to go quiet answers them all with one pass. Only a changed set of source folders or a removed
+        /// exclusion needs a pass: an added exclusion hides on read, and a reorder changes nothing indexed.
+        /// </remarks>
+        private void ScheduleConfigurationPass(WatchTargets current)
+        {
+            var isSourceFolderSetChanged = !new HashSet<string>(current.SourceFolders, StringComparer.Ordinal)
+                .SetEquals(_watched.SourceFolders);
+            var isExclusionRemoved = _watched.ExcludeFolders
+                .Except(current.ExcludeFolders, StringComparer.Ordinal)
+                .Any();
+
+            if (!isSourceFolderSetChanged && !isExclusionRemoved)
+            {
+                LogConfigurationPassSkipped(current.SourceFolders.Length, current.ExcludeFolders.Length);
+
+                return;
+            }
+
+            var quietSeconds = (int)_coalesceQuietPeriod.TotalSeconds;
+
+            if (_awaitingSinceTimestamp is null)
+            {
+                LogConfigurationPassScheduled(isSourceFolderSetChanged, isExclusionRemoved, quietSeconds);
+            }
+            else
+            {
+                LogConfigurationPassCoalesced(isSourceFolderSetChanged, isExclusionRemoved, quietSeconds);
+            }
+
+            // Both clocks restart, the cap too: during a long import the cap alone would run the pass between saves.
+            var now = _timeProvider.GetTimestamp();
+
+            _awaitingSinceTimestamp = now;
+            _lastSettledTimestamp = now;
         }
 
         /// <summary>
@@ -554,7 +599,11 @@ namespace DlnaServer.Host.Indexing
                 return false;
             }
 
-            LogApplyingChanges(_awaitingCount);
+            // A pass only a settings change scheduled has no settled path to count; EventId 11 or 13 said why it runs.
+            if (_awaitingCount > 0)
+            {
+                LogApplyingChanges(_awaitingCount);
+            }
 
             if (!await RunFullScanAsync(cancellationToken))
             {

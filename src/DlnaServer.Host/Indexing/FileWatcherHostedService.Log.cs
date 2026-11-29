@@ -85,9 +85,25 @@ namespace DlnaServer.Host.Indexing
         [LoggerMessage(
             EventId = 11,
             Level = LogLevel.Information,
-            Message = "The configured source folders or exclusions changed (now {SourceFolderCount} source folder(s), "
-                + "{ExcludeFolderCount} exclusion(s)); a full scan is requested so a narrowed, split or newly "
-                + "covered folder is indexed and listed without waiting for a file to change")]
-        private partial void LogResyncForConfigurationChange(int sourceFolderCount, int excludeFolderCount);
+            Message = "The configuration changed (source folders added or removed: {IsSourceFolderSetChanged}, an "
+                + "exclusion removed: {IsExclusionRemoved}); a full scan is scheduled for {QuietSeconds} s after the "
+                + "last such change, so a narrowed, split or newly covered folder is indexed and listed")]
+        private partial void LogConfigurationPassScheduled(bool isSourceFolderSetChanged, bool isExclusionRemoved, int quietSeconds);
+
+        [LoggerMessage(
+            EventId = 12,
+            Level = LogLevel.Information,
+            Message = "The configuration changed, but no source folder was added or removed and no exclusion was "
+                + "removed - a reorder, or exclusions only added (now {SourceFolderCount} source folder(s), "
+                + "{ExcludeFolderCount} exclusion(s)); no scan is scheduled, because an exclusion hides on read")]
+        private partial void LogConfigurationPassSkipped(int sourceFolderCount, int excludeFolderCount);
+
+        [LoggerMessage(
+            EventId = 13,
+            Level = LogLevel.Information,
+            Message = "The configuration changed again while a scan was already waiting (source folders added or "
+                + "removed: {IsSourceFolderSetChanged}, an exclusion removed: {IsExclusionRemoved}); folded into that "
+                + "scan, which now runs {QuietSeconds} s after this change")]
+        private partial void LogConfigurationPassCoalesced(bool isSourceFolderSetChanged, bool isExclusionRemoved, int quietSeconds);
     }
 }

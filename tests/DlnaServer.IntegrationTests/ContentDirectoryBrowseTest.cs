@@ -188,11 +188,12 @@ namespace DlnaServer.IntegrationTests
 
         /// <summary>
         /// Narrowing a source folder in the settings lists the narrowed folder at the root with no scan asked for
-        /// by anyone: the watch rebuilt for the new configuration asks for the pass that re-roots it.
+        /// by anyone: the watch rebuilt for the new configuration schedules the pass that re-roots it.
         /// </summary>
         /// <remarks>
-        /// Runs the watcher's real loop, which ticks every two seconds, over a fake watch that only records the
-        /// resync request. Without that request nothing re-roots the folder, so the root stays empty.
+        /// Runs the watcher's real loop, which ticks every two seconds, over a fake watch that raises nothing. The
+        /// pass runs once the change has been quiet for ten seconds; without it nothing re-roots the folder, so
+        /// the root stays empty.
         /// </remarks>
         [Test]
         public async Task Browse_TheRootAfterASourceFolderIsNarrowed_ListsTheNarrowedFolderWithoutAManualScan()
@@ -229,7 +230,7 @@ namespace DlnaServer.IntegrationTests
 
             // Act
             _options.Library.SourceFolders = [films];
-            var titles = await WaitForRootTitlesAsync(expected: "Films", timeout: TimeSpan.FromSeconds(20));
+            var titles = await WaitForRootTitlesAsync(expected: "Films", timeout: TimeSpan.FromSeconds(40));
             await watcher.StopAsync(cancellationToken: CancellationToken.None);
 
             // Assert
