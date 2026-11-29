@@ -55,7 +55,7 @@
 :if ([:len [/container/envs/find list=dlna key=Dlna__FileCache__Enabled]] = 0) do={ \
     /container/envs/add list=dlna key=Dlna__FileCache__Enabled value=false }
 :if ([:len [/container/envs/find list=dlna key=TZ]] = 0) do={ \
-    /container/envs/add list=dlna key=TZ value=Europe/Prague }
+    /container/envs/add list=dlna key=TZ value=Europe/Bratislava }
 
 # user=0:0 because a disk RouterOS formats is owned by root and RouterOS has no chown, so the image's own
 # non-root user could not write previews into usb1/media or the database into usb1/dlna/data.

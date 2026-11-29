@@ -81,7 +81,7 @@ services:
       Dlna__FileCache__MaxTotalSizeInMegabytes: "256"
       Dlna__FileCache__MaxFileSizeInMegabytes: "32"
 
-      TZ: ${TZ:-Europe/Prague}
+      TZ: ${TZ:-Europe/Bratislava}
 
     # A container that cannot open a raw socket or change its own privileges. SSDP needs multicast, not
     # capabilities - it is an ordinary UDP socket - so dropping everything costs nothing here.

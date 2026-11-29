@@ -76,7 +76,7 @@ services:
       # on. The page cache is charged per pooled connection - see "Memory" in Docker.usage.md.
       Dlna__Database__MemoryMapLimitInMegabytes: "0"
       Dlna__Database__CacheSizeInMegabytes: "2"
-      TZ: ${TZ:-Europe/Prague}
+      TZ: ${TZ:-Europe/Bratislava}
 
       # WITHOUT THIS YOU GET A 400 AND NOTHING ELSE. AllowedHostsDefaults replaces the shipped wildcard
       # with loopback, this machine's name and its LAN addresses - a DNS-rebinding guard - so a request
