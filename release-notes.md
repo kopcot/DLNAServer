@@ -28,6 +28,8 @@ Both can also be done from the admin pages: *Allow the next scan to remove them*
 
 **MikroTik: the router's restarts of a crashed server are limited.** The script now limits the router to 5 restarts within 10 minutes, where before it left that limit to the router's undocumented defaults; MikroTik does not document what happens after that. A router set up with the earlier script takes it with a re-import, or with the `/container/set` line in `deploy/docker-compose/3-MikroTik-hAP-be3-Media/README.md`, under *After a crash or a router reboot*; like the rest of the MikroTik setup, it has not been tried on a router yet.
 
+**Each line in `logs/app.log` that belongs to a request now carries that request's id**, a 32-character code in square brackets between the part of the server that wrote the line and the message - the same id `logs/error.log` prints as `TraceId`, so the lines of one request can be found together in both files. Lines from scans and other background work show empty brackets, `[]`. Anything that reads `app.log` by column sees the new field.
+
 Upgrading costs nothing: the index is kept and no rescan is needed.
 
 ## 2.0

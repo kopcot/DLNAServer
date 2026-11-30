@@ -623,6 +623,7 @@ Checked field by field against `Reference/.../Program.cs`. Differences that matt
 | Console + file sinks | `AddSimpleConsole` (MS) + Serilog files | Serilog owns both | Equivalent, one pipeline instead of two |
 | App log | `logs/appLog.txt`, daily, 7-day retention | `logs/app.log`, daily, 7-day | Equivalent |
 | Error log | `logs/appErrorLog.txt`, Error+, with TraceId/SpanId | Was missing TraceId/SpanId | **Fixed** |
+| App log carries the request's trace id | No | `logs/app.log` prints `[{TraceId}]` after the source, `[]` outside a request (`Program.AppLogOutputTemplate`) | **Added** 2026-11-30 - [ADR 0046](ADR/0046-correlation-is-the-activity-trace-id.md) |
 | `ActivityTrackingOptions` | TraceId, SpanId, ParentId | Was absent | **Fixed** |
 | Per-category levels into Serilog | Mirrors `Logging:LogLevel` via `MinimumLevel.Override` | Was absent | **Fixed** |
 | Debug mode raises level | Yes, to Verbose | Yes | Equivalent |

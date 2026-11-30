@@ -24,10 +24,8 @@ namespace DlnaServer.Host.Controllers
     /// a renderer seeks by asking for a byte range, and a server that ignores <c>Range</c> forces it to
     /// re-download from the start.
     /// <para>
-    /// No response compression is registered for this application. The reference registers it globally,
-    /// which is hazardous over <c>206 Partial Content</c>: compressing a range changes the byte count the
-    /// renderer was promised in <c>Content-Range</c>, and it wastes cycles on media that is already
-    /// compressed.
+    /// No response compression is registered for this application (ADR 0048); the reference registers it
+    /// globally.
     /// </para>
     /// </remarks>
     [ApiController]

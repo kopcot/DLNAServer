@@ -134,6 +134,17 @@ namespace DlnaServer.Host
         /// </remarks>
         private const int AppLogRetainedFileCountLimit = 14;
 
+        /// <summary>
+        /// The line format of <c>app.log</c>.
+        /// </summary>
+        /// <remarks>
+        /// <c>[{TraceId}]</c> is the request's <see cref="System.Diagnostics.Activity"/> trace id in brackets, the same
+        /// one <c>error.log</c> prints, so the lines of one request can be paired across both files (ADR 0046).
+        /// A line logged outside a request - a scan, the file watcher - has no trace id and renders <c>[]</c>.
+        /// </remarks>
+        internal const string AppLogOutputTemplate =
+            "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff} {Level:u3}] [{SourceContext}] [{TraceId}] {Message:lj}{NewLine}{Exception}";
+
         public static async Task Main(string[] args)
         {
             // Anchors config.json, dlna.sqlite and logs/ to the binaries rather than to wherever the
@@ -535,22 +546,9 @@ namespace DlnaServer.Host
                 // Both dedicated categories are excluded here, not just the slow-query one: a line that
                 // reached app.log as well would be in two files at once, and the newer of the two is the
                 // one that would look like the oversight.
-                .WriteTo.Logger(static sub => sub
-                    .Filter.ByExcluding(Matching.FromSource(PersistenceServiceCollectionExtensions.SlowQueryLogCategory))
-                    .Filter.ByExcluding(Matching.FromSource(UploadSecurityLog.Category))
-                    .WriteTo.File(
-                        path: Path.Combine(LogFolderName, "app.log"),
-                        outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff} {Level:u3}] [{SourceContext}] {Message:lj}{NewLine}{Exception}",
-                        rollingInterval: RollingInterval.Day,
-
-                        // Capped like slowQuery.log rather than left on Serilog's 1 GB default. A day's
-                        // worth of this file reached 32 MB once already, and it lands in the publish
-                        // folder on an SMB share, so an unbounded one is both a disc-space and a
-                        // disclosure problem.
-                        fileSizeLimitBytes: LogFileSizeLimitBytes,
-                        rollOnFileSizeLimit: true,
-                        retainedFileCountLimit: AppLogRetainedFileCountLimit,
-                        retainedFileTimeLimit: TimeSpan.FromDays(7)))
+                .WriteTo.Logger(static sub => ConfigureAppLog(
+                    sub,
+                    Path.Combine(LogFolderName, "app.log")))
                 .WriteTo.File(
                     path: Path.Combine(LogFolderName, "error.log"),
                     restrictedToMinimumLevel: LogEventLevel.Error,
@@ -571,6 +569,32 @@ namespace DlnaServer.Host
             Serilog.Log.Logger = serilog;
 
             return serilog;
+        }
+
+        /// <summary>
+        /// Configures <paramref name="appLog"/> as <c>app.log</c>: everything except the two dedicated
+        /// categories, in <see cref="AppLogOutputTemplate"/>, written to <paramref name="path"/>.
+        /// </summary>
+        internal static LoggerConfiguration ConfigureAppLog(
+            LoggerConfiguration appLog,
+            string path)
+        {
+            return appLog
+                .Filter.ByExcluding(Matching.FromSource(PersistenceServiceCollectionExtensions.SlowQueryLogCategory))
+                .Filter.ByExcluding(Matching.FromSource(UploadSecurityLog.Category))
+                .WriteTo.File(
+                    path: path,
+                    outputTemplate: AppLogOutputTemplate,
+                    rollingInterval: RollingInterval.Day,
+
+                    // Capped like slowQuery.log rather than left on Serilog's 1 GB default. A day's
+                    // worth of this file reached 32 MB once already, and it lands in the publish
+                    // folder on an SMB share, so an unbounded one is both a disc-space and a
+                    // disclosure problem.
+                    fileSizeLimitBytes: LogFileSizeLimitBytes,
+                    rollOnFileSizeLimit: true,
+                    retainedFileCountLimit: AppLogRetainedFileCountLimit,
+                    retainedFileTimeLimit: TimeSpan.FromDays(7));
         }
 
         /// <summary>

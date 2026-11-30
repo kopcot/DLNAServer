@@ -25,10 +25,7 @@ so a library that plays in VLC proves nothing here.
 
 ## Video plays but seeking does not work
 
-Seeking is byte ranges. A renderer seeks by asking for a range, and anything that breaks the
-`Content-Range` contract breaks seeking specifically while leaving straight playback fine. Note that no
-response compression is registered for this application deliberately: compressing a `206 Partial Content`
-changes the byte count the renderer was promised.
+Seeking is byte ranges. A renderer seeks by asking for a range, and anything that breaks the `Content-Range` contract breaks seeking specifically while leaving straight playback fine. No response compression is registered for this application, deliberately, but that is not what protects seeking: the built-in compression leaves a `206 Partial Content` and every media type alone. What it is declined for is the SOAP, XML and other text a television receives ([ADR 0048](ADR/0048-no-response-compression.md)).
 
 `Dlna.Compatibility.SendDlnaResponseHeaders` is the escape hatch if a television regresses here.
 

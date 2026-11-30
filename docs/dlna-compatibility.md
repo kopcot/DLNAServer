@@ -23,6 +23,7 @@ details below**, which were found by capturing the reference's own responses (se
 - **`dc:date`** — the reference emits `2026-09-02T20:43:23.5389560` with no timezone suffix; this server
   emits a UTC value with the trailing `Z`, which is unambiguous rather than local-and-unmarked.
 - **SSDP `DATE`** — UTC here.
+- **Response compression** — the reference registers it globally, so a renderer sending `Accept-Encoding: gzip` gets SOAP, DIDL-Lite and `description.xml` gzipped and chunked, without `Content-Length`. This server registers none and sends them uncompressed with `Content-Length` ([ADR 0048](ADR/0048-no-response-compression.md)).
 
 
 | Area | Reference | Here |
