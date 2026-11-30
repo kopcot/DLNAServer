@@ -17,7 +17,7 @@ WHAT IT DOES
 USAGE
     ./NasBuild.sh [PUBLISH_DIR] [ASSEMBLY_NAME] [run]
 
-    PUBLISH_DIR     Where to publish.       Default: /share/Internal/DLNA/publish
+    PUBLISH_DIR     Where to publish.       Default: /share/Internal/DLNA/publish2
     ASSEMBLY_NAME   Output assembly name.   Default: DlnaServer
     run             Literal word "run" to start the server after publishing.
                     Omit it to publish only.  Default: do not start.
@@ -87,9 +87,9 @@ ENVIRONMENT VARIABLES YOU CAN SET
 
 EXAMPLES
     ./NasBuild.sh
-        Publish to /share/Internal/DLNA/publish as DlnaServer.dll. Does not start it.
+        Publish to /share/Internal/DLNA/publish2 as DlnaServer.dll. Does not start it.
 
-    ./NasBuild.sh /share/Internal/DLNA/publish DlnaServer run
+    ./NasBuild.sh /share/Internal/DLNA/publish2 DlnaServer run
         Publish and start immediately, detached, logging to <PUBLISH_DIR>/stdout.log.
 
     ./NasBuild.sh /share/Internal/DLNA/test DlnaServerTest
@@ -98,7 +98,7 @@ EXAMPLES
 
 
 RUNNING IT MANUALLY
-    /share/Internal/DLNA/publish/run.sh
+    /share/Internal/DLNA/publish2/run.sh
 
     Use run.sh, not "dotnet DlnaServer.dll". NasBuild.sh generates it into the
     publish folder on every deploy, and it exports the four memory variables listed
