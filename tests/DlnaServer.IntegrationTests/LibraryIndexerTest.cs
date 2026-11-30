@@ -26,6 +26,7 @@ namespace DlnaServer.IntegrationTests
         // LibraryIndexer's EventIds the removal-limit tests assert, named so a failing assert says which event.
         private const int AbsenceUnknownEventId = 8;
         private const int RemovalHeldBackEventId = 16;
+        private const int RemovalOverriddenEventId = 17;
         private const int OverrideUnusedEventId = 18;
         private const int RemovalWithinLimitEventId = 19;
         private const int UncoveredRemovalHeldBackEventId = 20;
@@ -45,6 +46,10 @@ namespace DlnaServer.IntegrationTests
         private DeletionBreakerOverride _deletionOverride = null!;
         private RecordingLoggerProvider _logs = null!;
 
+        // Extra source folders a test creates outside _mediaRoot; TearDown deletes them, so a failed delete is
+        // reported beside the test's own failure instead of replacing it.
+        private List<string> _extraSourceFolders = null!;
+
         [SetUp]
         public async Task SetUp()
         {
@@ -52,6 +57,7 @@ namespace DlnaServer.IntegrationTests
             _databasePath = Path.Combine(Path.GetTempPath(), $"dlna-index-{Guid.NewGuid():N}.sqlite");
             _deletionOverride = new DeletionBreakerOverride();
             _logs = new RecordingLoggerProvider();
+            _extraSourceFolders = [];
 
             var services = new ServiceCollection();
 
@@ -83,6 +89,11 @@ namespace DlnaServer.IntegrationTests
             await _provider.DisposeAsync();
             _logs.Dispose();
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+            foreach (var folder in _extraSourceFolders)
+            {
+                Directory.Delete(folder, recursive: true);
+            }
 
             Directory.Delete(_mediaRoot, recursive: true);
 
@@ -371,6 +382,79 @@ namespace DlnaServer.IntegrationTests
 
             var atOldPath = await Files().GetByPathAsync(original, CancellationToken.None);
             atOldPath.Should().BeNull("because nothing is left behind at the path the file came from");
+        }
+
+        /// <summary>
+        /// The new source folder has no row yet, so its files are a first fill - and the moved one must
+        /// still be recognised as the row that vanished from the first folder.
+        /// </summary>
+        [Test]
+        public async Task IndexAsync_WhenAFileMovesIntoANewlyAddedSourceFolder_KeepsTheSameRow()
+        {
+            // Arrange
+            var original = CreateFile(Path.Combine("music", "Burn It Up.mp3"), sizeInBytes: 100);
+            _ = CreateFile(Path.Combine("music", "Stays.mp3"), sizeInBytes: 200);
+            _ = await IndexAsync();
+
+            var before = await Files().GetByPathAsync(original, CancellationToken.None);
+            var secondRoot = CreateExtraSourceFolder(prefix: "dlna-index-2nd-");
+            var moved = Path.Combine(secondRoot, "Burn It Up.mp3");
+            File.Move(original, moved);
+
+            var options = CreateOptions();
+            options.Library.SourceFolders = [_mediaRoot, secondRoot];
+
+            // Act
+            var result = await IndexAsync(options: options);
+
+            // Assert
+            result.TotalFiles.Should().Be(2,
+                "because a move into a new source folder is one file at a new path, not a new file");
+
+            var after = await Files().GetByPathAsync(moved, CancellationToken.None);
+
+            after.Should().NotBeNull("because the row must follow the file into the new source folder");
+            after!.PublicId.Should().Be(before!.PublicId,
+                "because a source folder's first fill can still be where a vanished file went");
+            (await Files().GetByPathAsync(original, CancellationToken.None)).Should().BeNull(
+                "because nothing is left behind at the path the file came from");
+        }
+
+        /// <summary>
+        /// The old source folder leaves the configuration and its file arrives under the one replacing it:
+        /// the vanished row is outside every source folder, and its new path is a first fill.
+        /// </summary>
+        [Test]
+        public async Task IndexAsync_WhenTheOnlySourceFolderIsReplacedAndTheFileMovesAcross_KeepsTheSameRow()
+        {
+            // Arrange
+            var original = CreateFile(Path.Combine("music", "Burn It Up.mp3"), sizeInBytes: 100);
+            _ = await IndexAsync();
+
+            var before = await Files().GetByPathAsync(original, CancellationToken.None);
+            var replacement = CreateExtraSourceFolder(prefix: "dlna-index-new-");
+            var moved = Path.Combine(replacement, "Burn It Up.mp3");
+            File.Move(original, moved);
+
+            var options = CreateOptions();
+            options.Library.SourceFolders = [replacement];
+
+            // Act
+            var result = await IndexAsync(options: options);
+
+            // Assert
+            result.TotalFiles.Should().Be(1,
+                "because the file crossed to the new source folder, it did not arrive as a second one");
+
+            var after = await Files().GetByPathAsync(moved, CancellationToken.None);
+
+            after.Should().NotBeNull("because the row must follow the file into the replacing source folder");
+            after!.PublicId.Should().Be(before!.PublicId,
+                "because replacing the source folder must not hand every television a new ObjectID");
+            (await Files().GetByPathAsync(original, CancellationToken.None)).Should().BeNull(
+                "because nothing is left behind under the source folder that was taken out");
+            (await Directories().GetByPathAsync(Path.Combine(_mediaRoot, "music"), CancellationToken.None))
+                .Should().BeNull("because the folder the file left is no longer under any source folder");
         }
 
         [Test]
@@ -1322,32 +1406,24 @@ namespace DlnaServer.IntegrationTests
             CreateFileDated(Path.Combine("movies", "existing.mkv"), new DateTime(2021, 1, 1, 0, 0, 0, DateTimeKind.Utc));
             _ = await IndexAsync();
 
-            var secondRoot = Directory.CreateTempSubdirectory("dlna-index-2nd-").FullName;
+            var secondRoot = CreateExtraSourceFolder(prefix: "dlna-index-2nd-");
+            var addedDate = new DateTime(2022, 6, 7, 8, 9, 10, DateTimeKind.Utc);
+            var addedPath = Path.Combine(secondRoot, "arrived.mkv");
+            File.WriteAllBytes(addedPath, new byte[300]);
+            SetDates(addedPath, addedDate);
 
-            try
-            {
-                var addedDate = new DateTime(2022, 6, 7, 8, 9, 10, DateTimeKind.Utc);
-                var addedPath = Path.Combine(secondRoot, "arrived.mkv");
-                File.WriteAllBytes(addedPath, new byte[300]);
-                SetDates(addedPath, addedDate);
+            var options = CreateOptions();
+            options.Library.SourceFolders = [_mediaRoot, secondRoot];
 
-                var options = CreateOptions();
-                options.Library.SourceFolders = [_mediaRoot, secondRoot];
+            // Act
+            _ = await IndexAsync(options);
 
-                // Act
-                _ = await IndexAsync(options);
+            // Assert
+            var byPath = await ReadIndexedDatesAsync();
 
-                // Assert
-                var byPath = await ReadIndexedDatesAsync();
-
-                byPath[addedPath].Should().BeCloseTo(addedDate, TimeSpan.FromSeconds(2),
-                    "because a source folder indexed for the first time is a bulk import, not a stream "
-                    + "of arrivals, whatever the rest of the library has already done");
-            }
-            finally
-            {
-                Directory.Delete(secondRoot, recursive: true);
-            }
+            byPath[addedPath].Should().BeCloseTo(addedDate, TimeSpan.FromSeconds(2),
+                "because a source folder indexed for the first time is a bulk import, not a stream "
+                + "of arrivals, whatever the rest of the library has already done");
         }
 
         /// <summary>
@@ -1763,8 +1839,8 @@ namespace DlnaServer.IntegrationTests
         }
 
         /// <summary>
-        /// 1,201 files are three delete batches - 500, 500 and 201 - so this is the only test that runs the
-        /// delete loop past its first chunk. One file stays, because an emptied root removes nothing.
+        /// 1,201 files are three delete batches - 500, 500 and 201. One file stays, because an emptied root
+        /// removes nothing.
         /// </summary>
         [Test]
         public async Task IndexAsync_WhenTheOverrideLetsMoreThanOneBatchGo_RemovesEveryFile()
@@ -1787,6 +1863,64 @@ namespace DlnaServer.IntegrationTests
                 "because the folder went with its files");
             result.TotalFiles.Should().Be(1,
                 "because only the kept file may survive a removal the operator let through");
+        }
+
+        /// <summary>
+        /// 900 of 3,000 files and their folder - 901 of 3,003 rows - gone in one pass. Files are read in pages
+        /// of 500 in ordinal path order and <c>gone</c> sorts before <c>keep</c>, so the 900 fill the first page
+        /// and most of the second, and the tally holds them in two chunks, 500 and 400. A count from either
+        /// chunk alone is under a quarter, so the scan held back and the one let through after it must both
+        /// name the whole tally.
+        /// </summary>
+        [Test]
+        public async Task IndexAsync_WhenAThirdOfALargeRootVanishes_HoldsItBackThenTheOverrideRemovesEveryChunk()
+        {
+            // Arrange
+            CreateFiles(relativeFolder: "gone", count: 900);
+            CreateFiles(relativeFolder: "keep", count: 2_100);
+            _ = await IndexAsync();
+
+            Directory.Delete(Path.Combine(_mediaRoot, "gone"), recursive: true);
+
+            // Act
+            var heldBack = await IndexAsync();
+
+            _deletionOverride.Arm();
+            var overridden = await IndexAsync();
+
+            // Assert
+            heldBack.FilesRemoved.Should().Be(0,
+                "because 901 of 3,003 rows is more than a quarter and at least 200");
+            heldBack.DirectoriesRemoved.Should().Be(0,
+                "because the folder is part of what was held back");
+            heldBack.TotalFiles.Should().Be(3_000,
+                "because every file row under the root must survive until an operator decides");
+            _logs.Entries.Where(static entry => entry.EventId.Id == RemovalHeldBackEventId && entry.Level == LogLevel.Error)
+                .Should().ContainSingle(
+                    "because the operator has to be told, once, what was held back")
+                .Which.Message.Should().Contain(
+                    "remove 901 of its 3003 indexed row(s) - 900 file(s) and 1 folder(s)",
+                    "because the tally must count every chunk and every page, not only the first or the last");
+            _logs.Entries.Should().NotContain(static entry => entry.EventId.Id == RemovalWithinLimitEventId,
+                "because the only group is over the limit");
+
+            overridden.FilesRemoved.Should().Be(900,
+                "because both delete chunks are removed, the partial second one included");
+            overridden.DirectoriesRemoved.Should().Be(1,
+                "because the folder went with its files");
+            overridden.TotalFiles.Should().Be(2_100,
+                "because only the kept files may survive a removal the operator let through");
+            _logs.Entries.Where(static entry => entry.EventId.Id == RemovalOverriddenEventId)
+                .Should().ContainSingle(
+                    "because the override let exactly one group past the limit")
+                .Which.Message.Should().Contain(
+                    "up to 901 of 3003 indexed row(s)",
+                    "because the tally must count every chunk and every page, not only the first or the last");
+            _logs.Entries.Should().NotContain(
+                static entry => entry.EventId.Id == OverrideUnusedEventId
+                    || entry.EventId.Id == OverrideCutShortEventId
+                    || entry.EventId.Id == OverrideStoppedByFailureEventId,
+                "because the override had a group to let through and its removal ran to the end");
         }
 
         /// <summary>
@@ -3098,6 +3232,14 @@ namespace DlnaServer.IntegrationTests
             {
                 _ = CreateFile(Path.Combine(relativeFolder, $"{index:D4}.mkv"), sizeInBytes: 1);
             }
+        }
+
+        private string CreateExtraSourceFolder(string prefix)
+        {
+            var folder = Directory.CreateTempSubdirectory(prefix).FullName;
+            _extraSourceFolders.Add(folder);
+
+            return folder;
         }
 
         private string CreateFile(string relativePath, int sizeInBytes)

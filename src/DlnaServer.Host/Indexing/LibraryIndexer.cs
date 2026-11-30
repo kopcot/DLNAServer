@@ -1411,8 +1411,9 @@ namespace DlnaServer.Host.Indexing
         /// <paramref name="insertedPaths"/> collects what this pass actually created, which is what
         /// reconciliation needs to tell a moved file from a second copy of one: only a path inserted just
         /// now can be where a vanished row went. It is held for the length of the pass and dropped with
-        /// it - a first fill therefore carries every path briefly, and a first fill is also the one case
-        /// where nothing can be missing, so nothing reads it.
+        /// it, so during a first fill it briefly holds every path inserted. A source folder's first fill is
+        /// read too, by <see cref="MoveOrRenameFilesAsync"/>: a file moved into a newly added source folder,
+        /// or into the one that replaced the only source folder, lands in a first fill and must keep its row.
         /// </remarks>
         private async Task<int> IndexFilesAsync(
             LibraryScanRequest scanOptions,

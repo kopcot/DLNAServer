@@ -1,7 +1,8 @@
 # DLNA server as a RouterOS container on the MikroTik hAP be3 Media. Read README.md in this folder first.
 #
 # Written against MikroTik's Container documentation as of 2026-10-01; envlists and restart-policy checked
-# against the RouterOS 7.26 manual on 2026-11-29. NOT YET RUN ON THE DEVICE.
+# against the RouterOS 7.26 manual on 2026-11-29, restart-max-count and restart-interval checked 2026-11-30.
+# NOT YET RUN ON THE DEVICE.
 #
 # Assumes the RouterOS defaults - LAN bridge named "bridge", LAN 192.168.88.0/24, router at .1 - plus
 # container mode enabled and an ext4 USB disk named usb1 with your media in usb1/media. Change those
@@ -60,9 +61,11 @@
 
 # user=0:0 because a disk RouterOS formats is owned by root and RouterOS has no chown, so the image's own
 # non-root user could not write previews into usb1/media or the database into usb1/dlna/data.
-# restart-policy=on-failure starts it again after it exits with an error. The manual names no RouterOS
-# version for it or for envlists; if the import rejects either, see README.md, Install.
+# restart-policy=on-failure starts it again after it exits with an error. restart-max-count and
+# restart-interval limit the router to 5 restarts within 10 minutes; MikroTik does not document what
+# happens after that. The manual names no RouterOS version for these or for envlists; if the import
+# rejects one, see README.md, Install.
 :if ([:len [/container/find name=dlna-server]] = 0) do={ \
     /container/add name=dlna-server hostname=dlna-server remote-image=ghcr.io/kopcot/dlnaserver:latest \
     interface=veth-dlna root-dir=usb1/containers/dlna mountlists=dlna envlists=dlna \
-    user=0:0 start-on-boot=yes logging=yes restart-policy=on-failure }
+    user=0:0 start-on-boot=yes logging=yes restart-policy=on-failure restart-max-count=5 restart-interval=10m }

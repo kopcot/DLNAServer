@@ -26,6 +26,8 @@ Both can also be done from the admin pages: *Allow the next scan to remove them*
 
 **A mistake made editing `config.json` by hand no longer wipes your settings while the server runs.** If the file no longer reads as JSON, or is missing for a moment when the server notices the change, the server keeps the settings it had and says so in the log, instead of dropping back to its defaults - which took your media folders off your televisions until the file was fixed. The Settings page was not affected.
 
+**MikroTik: the router's restarts of a crashed server are limited.** The script now limits the router to 5 restarts within 10 minutes, where before it left that limit to the router's undocumented defaults; MikroTik does not document what happens after that. A router set up with the earlier script takes it with a re-import, or with the `/container/set` line in `deploy/docker-compose/3-MikroTik-hAP-be3-Media/README.md`, under *After a crash or a router reboot*; like the rest of the MikroTik setup, it has not been tried on a router yet.
+
 Upgrading costs nothing: the index is kept and no rescan is needed.
 
 ## 2.0
