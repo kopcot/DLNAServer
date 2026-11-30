@@ -58,6 +58,20 @@ namespace DlnaServer.Persistence.Repositories
         }
 
         /// <remarks>
+        /// Hidden exactly as <see cref="GetByPublicIdAsync"/> is, so a television's <c>BrowseMetadata</c>
+        /// and the stream it then asks for agree about whether the file exists.
+        /// </remarks>
+        public Task<MediaFileBrowseDto?> GetBrowseByPublicIdAsync(
+            Guid publicId,
+            CancellationToken cancellationToken = default)
+        {
+            return FilterFiles(f => f.PublicId == publicId, _visibility.HiddenFromDelivery)
+                .Select(_browseProjection)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetBrowseByPublicIdAsync))
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        /// <remarks>
         /// Unfiltered, unlike the identifier lookup above: this is the indexer's own read, and hiding a
         /// row from it would have the scan re-insert the file against the unique index on the path.
         /// </remarks>
@@ -250,20 +264,40 @@ namespace DlnaServer.Persistence.Repositories
                 return [];
             }
 
-            var query = ProjectFiles(
+            var query = FilterFiles(
                 f => f.Directory != null && f.Directory.PublicId == directoryPublicId,
                 hiddenFolders: _visibility.HiddenFromListings);
 
-            query = (sortByDate, descending) switch
-            {
-                (true, false) => query.OrderBy(static f => f.FileCreatedUtc),
-                (true, true) => query.OrderByDescending(static f => f.FileCreatedUtc),
-                (false, false) => query.OrderBy(static f => f.Title),
-                (false, true) => query.OrderByDescending(static f => f.Title),
-            };
-
-            return await query.Skip(skip).Take(take)
+            return await ProjectFiles(OrderFolderFiles(query, sortByDate, descending)).Skip(skip).Take(take)
                 .TagWith(nameof(MediaFileRepository) + "." + nameof(GetByDirectoryPageAsync))
+                .ToListAsync(cancellationToken);
+        }
+
+        /// <remarks>
+        /// The same filter, order and slice as <see cref="GetByDirectoryPageAsync"/>, so the indexes its
+        /// remarks describe serve this query too; only the projection differs.
+        /// </remarks>
+        public async Task<IReadOnlyList<MediaFileBrowseDto>> GetBrowseByDirectoryPageAsync(
+            Guid directoryPublicId,
+            int skip,
+            int take,
+            bool sortByDate,
+            bool descending,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(skip);
+
+            if (take <= 0)
+            {
+                return [];
+            }
+
+            var query = FilterFiles(
+                f => f.Directory != null && f.Directory.PublicId == directoryPublicId,
+                hiddenFolders: _visibility.HiddenFromListings);
+
+            return await OrderFolderFiles(query, sortByDate, descending).Select(_browseProjection).Skip(skip).Take(take)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetBrowseByDirectoryPageAsync))
                 .ToListAsync(cancellationToken);
         }
 
@@ -321,6 +355,21 @@ namespace DlnaServer.Persistence.Repositories
                 .OrderByDescending(static f => f.CreatedUtc)
                 .Take(count)
                 .TagWith(nameof(MediaFileRepository) + "." + nameof(GetRecentlyAddedAsync))
+                .ToListAsync(cancellationToken);
+        }
+
+        public async Task<IReadOnlyList<MediaFileBrowseDto>> GetBrowseRecentlyAddedAsync(
+            int count,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(count);
+
+            // Ordered before projecting: the indexing date it sorts on is not a column Browse reads.
+            return await FilterFiles(predicate: null, _visibility.HiddenFromListings)
+                .OrderByDescending(static f => f.CreatedUtc)
+                .Select(_browseProjection)
+                .Take(count)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetBrowseRecentlyAddedAsync))
                 .ToListAsync(cancellationToken);
         }
 
@@ -1360,7 +1409,8 @@ namespace DlnaServer.Persistence.Repositories
         }
 
         /// <summary>
-        /// The read projection for the listing DTO, and the one every listing query goes through.
+        /// The read projection for the listing DTO, and the one every listing that returns
+        /// <see cref="MediaFileDto"/> goes through.
         /// <para>
         /// It is <b>not</b> the only copy. Two more exist: the nested one inside
         /// <see cref="GetWithDetailsAsync"/> and the one in <see cref="SearchAsync"/> - so a new column
@@ -1376,24 +1426,25 @@ namespace DlnaServer.Persistence.Repositories
         /// SQL. Not collapsed here because it touches committed code for no behaviour change; recorded so
         /// the next reader does not re-derive a constraint that does not exist.
         /// </para>
+        /// <para>
+        /// A fourth, narrower copy, <see cref="_browseProjection"/>, serves Browse; a column a DIDL-Lite
+        /// item starts carrying has to be added there as well. The compiler says so only for a
+        /// <c>required</c> member of <see cref="MediaFileBrowseDto"/>: an optional one left unset there is
+        /// caught by the repository tests that compare the two records, not by the build - ADR 0043.
+        /// </para>
         /// </summary>
         private IQueryable<MediaFileDto> ProjectFiles(
             Expression<Func<MediaFileEntity, bool>>? predicate = null,
             IList<string>? hiddenFolders = null)
         {
-            IQueryable<MediaFileEntity> query = _dbContext.Files.AsNoTracking();
+            return ProjectFiles(FilterFiles(predicate, hiddenFolders));
+        }
 
-            if (predicate is not null)
-            {
-                query = query.Where(predicate);
-            }
-
-            if (hiddenFolders is { Count: > 0 })
-            {
-                query = HiddenPathQuery.ExcludeHiddenFiles(query, hiddenFolders);
-            }
-
-            return query.Select(static f => new MediaFileDto
+        // The same projection over rows already filtered, for a read that orders by a column the record
+        // does not carry - the row key a page breaks ties on - before it projects.
+        private static IQueryable<MediaFileDto> ProjectFiles(IQueryable<MediaFileEntity> files)
+        {
+            return files.Select(static f => new MediaFileDto
             {
                 PublicId = f.PublicId,
                 FullPath = f.FullPath,
@@ -1454,6 +1505,109 @@ namespace DlnaServer.Persistence.Repositories
                 ThumbnailPublicId = f.Thumbnail != null ? f.Thumbnail.PublicId : null,
             });
         }
+
+        /// <summary>
+        /// The files a listing reads, before any projection: optionally narrowed by
+        /// <paramref name="predicate"/>, with the files under <paramref name="hiddenFolders"/> left out.
+        /// </summary>
+        /// <remarks>
+        /// Shared by <see cref="ProjectFiles(Expression{Func{MediaFileEntity, bool}}, IList{string})"/> and
+        /// the Browse reads so the two shapes cannot disagree about which rows exist.
+        /// </remarks>
+        private IQueryable<MediaFileEntity> FilterFiles(
+            Expression<Func<MediaFileEntity, bool>>? predicate,
+            IList<string>? hiddenFolders)
+        {
+            IQueryable<MediaFileEntity> query = _dbContext.Files.AsNoTracking();
+
+            if (predicate is not null)
+            {
+                query = query.Where(predicate);
+            }
+
+            if (hiddenFolders is { Count: > 0 })
+            {
+                query = HiddenPathQuery.ExcludeHiddenFiles(query, hiddenFolders);
+            }
+
+            return query;
+        }
+
+        /// <remarks>
+        /// Ties are broken by the row key, in the sort's own direction. Two files in one folder can share a
+        /// title - <c>Film.mkv</c> and <c>Film.mp4</c> - or a date, and SQL leaves the order of tied rows to the
+        /// plan, so two pages cut either side of them need not agree. SQLite already returns them in rowid
+        /// order, which is this key - it ends every entry of both composite indexes, so the index still serves
+        /// the whole order and nothing on the wire moves; the tiebreak makes that a guarantee - ADR 0043.
+        /// </remarks>
+        private static IQueryable<MediaFileEntity> OrderFolderFiles(
+            IQueryable<MediaFileEntity> files,
+            bool sortByDate,
+            bool descending)
+        {
+            return (sortByDate, descending) switch
+            {
+                (true, false) => files.OrderBy(static f => f.FileCreatedUtc).ThenBy(static f => f.Id),
+                (true, true) => files.OrderByDescending(static f => f.FileCreatedUtc).ThenByDescending(static f => f.Id),
+                (false, false) => files.OrderBy(static f => f.Title).ThenBy(static f => f.Id),
+                (false, true) => files.OrderByDescending(static f => f.Title).ThenByDescending(static f => f.Id),
+            };
+        }
+
+        /// <summary>
+        /// The read projection for <see cref="MediaFileBrowseDto"/>, the fourth hand-kept copy of the file
+        /// projection: every column of <see cref="ProjectFiles(IQueryable{MediaFileEntity})"/> that a DIDL-Lite
+        /// item is built from, and nothing else.
+        /// </summary>
+        /// <remarks>
+        /// The four audio subqueries are copied rather than shared, as in the other three copies - see
+        /// ADR 0042. <c>MediaFileRepositoryTest.ListingProjections_DescribeTheDefaultAudioTrack</c> pins
+        /// that this copy picks the same track, and a projection-agreement test pins every other column
+        /// against the full record. Why the copy exists, and what not to report about it, is ADR 0043.
+        /// </remarks>
+        private static readonly Expression<Func<MediaFileEntity, MediaFileBrowseDto>> _browseProjection =
+            static f => new MediaFileBrowseDto
+            {
+                PublicId = f.PublicId,
+                FullPath = f.FullPath,
+                FileName = f.FileName,
+                Title = f.Title,
+                Extension = f.Extension,
+                DirectoryPublicId = f.Directory != null ? f.Directory.PublicId : null,
+                Mime = f.Mime,
+                DlnaProfileName = f.DlnaProfileName,
+                UpnpClass = f.UpnpClass,
+                SizeInBytes = f.SizeInBytes,
+                Duration = f.Video != null && f.Video.Duration != null
+                    ? f.Video.Duration
+                    : f.AudioStreams
+                        .OrderByDescending(a => a.IsDefault)
+                        .ThenBy(a => a.StreamIndex)
+                        .Select(a => a.Duration)
+                        .FirstOrDefault(),
+                Width = f.Video != null ? f.Video.Width : null,
+                Height = f.Video != null ? f.Video.Height : null,
+                Bitrate = f.Video != null ? f.Video.Bitrate : null,
+                VideoCodec = f.Video != null ? f.Video.Codec : null,
+                AudioChannels = f.AudioStreams
+                    .OrderByDescending(a => a.IsDefault)
+                    .ThenBy(a => a.StreamIndex)
+                    .Select(a => a.Channels)
+                    .FirstOrDefault(),
+                AudioSampleRate = f.AudioStreams
+                    .OrderByDescending(a => a.IsDefault)
+                    .ThenBy(a => a.StreamIndex)
+                    .Select(a => a.SampleRate)
+                    .FirstOrDefault(),
+                AudioCodec = f.AudioStreams
+                    .OrderByDescending(a => a.IsDefault)
+                    .ThenBy(a => a.StreamIndex)
+                    .Select(a => a.Codec)
+                    .FirstOrDefault(),
+                FileCreatedUtc = f.FileCreatedUtc,
+                HasSubtitleFiles = f.SubtitleFiles.Any(static s => s.Source != SubtitleSource.Removed),
+                ThumbnailPublicId = f.Thumbnail != null ? f.Thumbnail.PublicId : null,
+            };
 
         public Task<int> ClearAllMetadataAsync(CancellationToken cancellationToken = default)
         {

@@ -34,7 +34,7 @@ namespace DlnaServer.Host.Upnp.Control
         /// The parent is supplied rather than derived because it depends on why the object is being
         /// returned. In a <c>BrowseDirectChildren</c> listing of container C every object must declare
         /// <c>parentID</c> = C, whatever its position in the tree; in a <c>BrowseMetadata</c> reply the
-        /// object describes itself and declares its real parent. See <see cref="ParentIdOf(MediaFileDto)"/>.
+        /// object describes itself and declares its real parent. See <see cref="ParentIdOf(MediaFileBrowseDto)"/>.
         /// </remarks>
         public static DidlContainer MapContainer(MediaDirectoryDto directory, string endpoint, string parentId)
         {
@@ -64,7 +64,7 @@ namespace DlnaServer.Host.Upnp.Control
         /// identifier on every object it returns from a root listing.
         /// </remarks>
         public static DidlItem MapItem(
-            MediaFileDto file,
+            MediaFileBrowseDto file,
             string endpoint,
             string parentId,
             IReadOnlyList<SubtitleFileDto> subtitles)
@@ -228,14 +228,14 @@ namespace DlnaServer.Host.Upnp.Control
         /// <summary>
         /// The container an object actually belongs to, for a reply that describes the object itself.
         /// </summary>
-        public static string ParentIdOf(MediaFileDto file)
+        public static string ParentIdOf(MediaFileBrowseDto file)
         {
             ArgumentNullException.ThrowIfNull(file);
 
             return file.DirectoryPublicId?.ToString() ?? RootObjectId;
         }
 
-        /// <inheritdoc cref="ParentIdOf(MediaFileDto)"/>
+        /// <inheritdoc cref="ParentIdOf(MediaFileBrowseDto)"/>
         public static string ParentIdOf(MediaDirectoryDto directory)
         {
             ArgumentNullException.ThrowIfNull(directory);
@@ -250,7 +250,7 @@ namespace DlnaServer.Host.Upnp.Control
         /// An image with no thumbnail yet points at the image itself, which is what the reference does -
         /// a renderer showing a full-size photo as its own preview is better than showing nothing.
         /// </remarks>
-        private static ThumbnailReference? ResolveThumbnail(MediaFileDto file, string endpoint)
+        private static ThumbnailReference? ResolveThumbnail(MediaFileBrowseDto file, string endpoint)
         {
             // Generated previews are written as .jpg, so this arm and the two icon arms are genuinely
             // JPEG and carry the thumbnail profile.

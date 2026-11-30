@@ -119,18 +119,20 @@ namespace DlnaServer.IntegrationTests
         }
 
         /// <remarks>
-        /// Built newest-indexed first, the way the repository returns them. Both dates descend along the
-        /// list, which matters: an <em>ascending</em> sort by either one therefore reverses it, so a sort
-        /// that should not have run cannot reproduce the given order by coincidence. An earlier version
-        /// of this fixture had the file date ascending and the date-sort case could not see the defect.
+        /// Built newest-indexed first, the way the repository returns them. The file date descends along
+        /// the list, which matters: an <em>ascending</em> sort by it therefore reverses it, so a sort that
+        /// should not have run cannot reproduce the given order by coincidence. An earlier version of this
+        /// fixture had the file date ascending and the date-sort case could not see the defect. The
+        /// indexing date the list is ordered by is not on the Browse record, so nothing in memory can sort
+        /// by it.
         /// </remarks>
-        private static List<MediaFileDto> CreateRecentlyAdded(params string[] titles)
+        private static List<MediaFileBrowseDto> CreateRecentlyAdded(params string[] titles)
         {
-            var files = new List<MediaFileDto>(titles.Length);
+            var files = new List<MediaFileBrowseDto>(titles.Length);
 
             for (var index = 0; index < titles.Length; index++)
             {
-                files.Add(new MediaFileDto
+                files.Add(new MediaFileBrowseDto
                 {
                     PublicId = Guid.NewGuid(),
                     FullPath = $"/media/videos/{titles[index]}.mkv",
@@ -141,12 +143,7 @@ namespace DlnaServer.IntegrationTests
                     UpnpClass = DlnaItemClass.VideoItem,
                     SizeInBytes = 1024,
                     FileCreatedUtc = new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc).AddDays(-index),
-                    FileModifiedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                    CreatedUtc = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc).AddDays(-index),
-                    IsExcludedFromCache = false,
-                    HasSubtitleTracks = false,
                     HasSubtitleFiles = false,
-                    ContentStamp = "1024:638000000000000000",
                 });
             }
 

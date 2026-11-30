@@ -22,7 +22,7 @@ namespace DlnaServer.IntegrationTests
         {
             // Arrange
             var containers = CreateContainers(3);
-            var files = new List<MediaFileDto>();
+            var files = new List<MediaFileBrowseDto>();
             var options = CreateOptions(startingIndex: 15, requestedCount: 5);
 
             // Act
@@ -115,13 +115,13 @@ namespace DlnaServer.IntegrationTests
             return containers;
         }
 
-        private static List<MediaFileDto> CreateFiles(int count)
+        private static List<MediaFileBrowseDto> CreateFiles(int count)
         {
-            var files = new List<MediaFileDto>(count);
+            var files = new List<MediaFileBrowseDto>(count);
 
             for (var index = 0; index < count; index++)
             {
-                files.Add(new MediaFileDto
+                files.Add(new MediaFileBrowseDto
                 {
                     PublicId = Guid.NewGuid(),
                     FullPath = $"/media/file-{index}.mkv",
@@ -132,12 +132,7 @@ namespace DlnaServer.IntegrationTests
                     UpnpClass = DlnaItemClass.VideoItem,
                     SizeInBytes = 1024,
                     FileCreatedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                    FileModifiedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                    CreatedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                    IsExcludedFromCache = false,
-                    HasSubtitleTracks = false,
                     HasSubtitleFiles = false,
-                    ContentStamp = "1024:638000000000000000",
                 });
             }
 

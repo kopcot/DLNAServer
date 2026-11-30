@@ -58,5 +58,6 @@ Every standing decision about this server lives here, one file per decision. Thi
 | [0040](0040-removal-limit-is-two-constants.md) | The removal limit is two constants, and covers rows outside every source folder | Accepted | 2026-11-28 |
 | [0041](0041-database-commands-tagged-with-class-and-method.md) | Database commands are tagged with the class and method that send them | Accepted | 2026-11-29 |
 | [0042](0042-default-audio-track-resolved-per-column.md) | A listing finds the default audio track once per column, and has no index for it | Accepted | 2026-11-29 |
+| [0043](0043-browse-reads-a-slimmer-file-record.md) | Browse reads a slimmer file record | Accepted | 2026-11-30 |
 
 0035 is a catalogue rather than a single decision: every CI/CD failure the repository has had, with the run ids, the error, the fix commit and how to keep it from coming back. The decisions it led to are recorded in it and, where they have their own ADR, linked.

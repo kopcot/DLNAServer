@@ -385,7 +385,7 @@ namespace DlnaServer.IntegrationTests
                 "because the common case must cost one scan and no allocation");
         }
 
-        private static SubtitleFileDto CreateSubtitle(MediaFileDto file, string relativePath)
+        private static SubtitleFileDto CreateSubtitle(MediaFileBrowseDto file, string relativePath)
         {
             return new SubtitleFileDto
             {
@@ -397,9 +397,9 @@ namespace DlnaServer.IntegrationTests
             };
         }
 
-        private static MediaFileDto CreateFile(Guid? directoryPublicId)
+        private static MediaFileBrowseDto CreateFile(Guid? directoryPublicId)
         {
-            return new MediaFileDto
+            return new MediaFileBrowseDto
             {
                 PublicId = _fileId,
                 FullPath = "/share/Media/Movies/Film.mkv",
@@ -411,12 +411,7 @@ namespace DlnaServer.IntegrationTests
                 UpnpClass = DlnaItemClass.VideoItem,
                 SizeInBytes = 1024,
                 FileCreatedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                FileModifiedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                CreatedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                IsExcludedFromCache = false,
-                HasSubtitleTracks = false,
                 HasSubtitleFiles = false,
-                ContentStamp = "1024:638000000000000000",
             };
         }
 

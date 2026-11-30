@@ -584,7 +584,12 @@ namespace DlnaServer.Host.Indexing
             var extensions = settings.ThumbnailMime.ToFileExtensions();
             var extension = extensions.Count > 0 ? extensions[0] : ThumbnailPath.DefaultExtension;
 
-            return ThumbnailPath.Resolve(file, options, extension);
+            return ThumbnailPath.Resolve(
+                file.PublicId,
+                fullPath: file.FullPath,
+                fileName: file.FileName,
+                options,
+                extension);
         }
 
         private static MediaProcessingSettings BuildSettings(DlnaOptions options)

@@ -1,6 +1,9 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using DlnaServer.Core.Configuration;
+using DlnaServer.Core.Contracts;
+using DlnaServer.Core.Contracts.Processing;
 using DlnaServer.Core.Contracts.Watching;
 using DlnaServer.Core.Delivery;
 using DlnaServer.Core.Diagnostics;
@@ -31,6 +34,141 @@ namespace DlnaServer.IntegrationTests
     [TestFixture]
     internal sealed class ContentDirectoryBrowseTest
     {
+        private const string RecordedDidl = """
+            folder 5/5
+            <DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dlna="urn:schemas-dlna-org:metadata-1-0/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:sec="http://www.sec.co.kr/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+            <item id="{id-1}" parentID="{id-2}" restricted="1">
+            <res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="16" duration="1:35:00.000" resolution="1920x1080" bitrate="1000000" nrAudioChannels="6" sampleFrequency="48000">http://127.0.0.1:26851/fileserver/file/{id-1}</res>
+            <res protocolInfo="http-get:*:text/srt:*">http://127.0.0.1:26851/fileserver/subtitle/{id-3}.srt</res>
+            <upnp:class>object.item.videoItem</upnp:class>
+            <dc:title>Alpha</dc:title>
+            <dc:date>{date-1}</dc:date>
+            <upnp:videoCodec>h264</upnp:videoCodec>
+            <upnp:audioCodec>ac3</upnp:audioCodec>
+            <res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000">http://127.0.0.1:26851/fileserver/thumbnail/{id-4}</res>
+            <upnp:albumArtURI>http://127.0.0.1:26851/fileserver/thumbnail/{id-4}</upnp:albumArtURI>
+            <upnp:icon>http://127.0.0.1:26851/fileserver/thumbnail/{id-4}</upnp:icon>
+            <sec:CaptionInfoEx sec:type="srt">http://127.0.0.1:26851/fileserver/subtitle/{id-3}.srt</sec:CaptionInfoEx>
+            </item>
+            <item id="{id-5}" parentID="{id-2}" restricted="1">
+            <res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="18" duration="1:02:05.500">http://127.0.0.1:26851/fileserver/file/{id-5}</res>
+            <upnp:class>object.item.videoItem</upnp:class>
+            <dc:title>Bravo &amp; Co's</dc:title>
+            <dc:date>{date-2}</dc:date>
+            <upnp:videoCodec>hevc</upnp:videoCodec>
+            <upnp:audioCodec>opus</upnp:audioCodec>
+            <res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000">http://127.0.0.1:26851/icon/fileMovie.jpg</res>
+            <upnp:albumArtURI>http://127.0.0.1:26851/icon/fileMovie.jpg</upnp:albumArtURI>
+            <upnp:icon>http://127.0.0.1:26851/icon/fileMovie.jpg</upnp:icon>
+            </item>
+            <item id="{id-6}" parentID="{id-2}" restricted="1">
+            <res protocolInfo="http-get:*:audio/mpeg:DLNA.ORG_PN=MPEG;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="19" duration="0:03:05.000" nrAudioChannels="2" sampleFrequency="44100">http://127.0.0.1:26851/fileserver/file/{id-6}</res>
+            <upnp:class>object.item.audioItem</upnp:class>
+            <dc:title>Charlie</dc:title>
+            <dc:date>{date-3}</dc:date>
+            <upnp:audioCodec>mp3</upnp:audioCodec>
+            <res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000">http://127.0.0.1:26851/icon/fileAudio.jpg</res>
+            <upnp:albumArtURI>http://127.0.0.1:26851/icon/fileAudio.jpg</upnp:albumArtURI>
+            <upnp:icon>http://127.0.0.1:26851/icon/fileAudio.jpg</upnp:icon>
+            </item>
+            <item id="{id-7}" parentID="{id-2}" restricted="1">
+            <res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=20F00000000000000000000000000000" size="20">http://127.0.0.1:26851/fileserver/file/{id-7}</res>
+            <upnp:class>object.item.imageItem</upnp:class>
+            <dc:title>Delta</dc:title>
+            <dc:date>{date-4}</dc:date>
+            <res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000">http://127.0.0.1:26851/fileserver/file/{id-7}</res>
+            <upnp:albumArtURI>http://127.0.0.1:26851/fileserver/file/{id-7}</upnp:albumArtURI>
+            <upnp:icon>http://127.0.0.1:26851/fileserver/file/{id-7}</upnp:icon>
+            </item>
+            <item id="{id-8}" parentID="{id-2}" restricted="1">
+            <res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="21">http://127.0.0.1:26851/fileserver/file/{id-8}</res>
+            <upnp:class>object.item.videoItem</upnp:class>
+            <dc:title>Echo</dc:title>
+            <dc:date>{date-5}</dc:date>
+            <res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000">http://127.0.0.1:26851/icon/fileMovie.jpg</res>
+            <upnp:albumArtURI>http://127.0.0.1:26851/icon/fileMovie.jpg</upnp:albumArtURI>
+            <upnp:icon>http://127.0.0.1:26851/icon/fileMovie.jpg</upnp:icon>
+            </item>
+            </DIDL-Lite>
+            file 1/1
+            <DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dlna="urn:schemas-dlna-org:metadata-1-0/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:sec="http://www.sec.co.kr/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+            <item id="{id-1}" parentID="{id-2}" restricted="1">
+            <res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="16" duration="1:35:00.000" resolution="1920x1080" bitrate="1000000" nrAudioChannels="6" sampleFrequency="48000">http://127.0.0.1:26851/fileserver/file/{id-1}</res>
+            <res protocolInfo="http-get:*:text/srt:*">http://127.0.0.1:26851/fileserver/subtitle/{id-3}.srt</res>
+            <upnp:class>object.item.videoItem</upnp:class>
+            <dc:title>Alpha</dc:title>
+            <dc:date>{date-1}</dc:date>
+            <upnp:videoCodec>h264</upnp:videoCodec>
+            <upnp:audioCodec>ac3</upnp:audioCodec>
+            <res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000">http://127.0.0.1:26851/fileserver/thumbnail/{id-4}</res>
+            <upnp:albumArtURI>http://127.0.0.1:26851/fileserver/thumbnail/{id-4}</upnp:albumArtURI>
+            <upnp:icon>http://127.0.0.1:26851/fileserver/thumbnail/{id-4}</upnp:icon>
+            <sec:CaptionInfoEx sec:type="srt">http://127.0.0.1:26851/fileserver/subtitle/{id-3}.srt</sec:CaptionInfoEx>
+            </item>
+            </DIDL-Lite>
+            root 6/6
+            <DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dlna="urn:schemas-dlna-org:metadata-1-0/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:sec="http://www.sec.co.kr/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+            <container id="{id-2}" parentID="0" restricted="1" searchable="1">
+            <upnp:class>object.container</upnp:class>
+            <dc:title>{folder}</dc:title>
+            <upnp:albumArtURI>http://127.0.0.1:26851/icon/folder.jpg</upnp:albumArtURI>
+            <upnp:icon>http://127.0.0.1:26851/icon/folder.jpg</upnp:icon>
+            </container>
+            <item id="{id-8}" parentID="0" restricted="1">
+            <res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="21">http://127.0.0.1:26851/fileserver/file/{id-8}</res>
+            <upnp:class>object.item.videoItem</upnp:class>
+            <dc:title>Echo</dc:title>
+            <dc:date>{date-5}</dc:date>
+            <res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000">http://127.0.0.1:26851/icon/fileMovie.jpg</res>
+            <upnp:albumArtURI>http://127.0.0.1:26851/icon/fileMovie.jpg</upnp:albumArtURI>
+            <upnp:icon>http://127.0.0.1:26851/icon/fileMovie.jpg</upnp:icon>
+            </item>
+            <item id="{id-7}" parentID="0" restricted="1">
+            <res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=20F00000000000000000000000000000" size="20">http://127.0.0.1:26851/fileserver/file/{id-7}</res>
+            <upnp:class>object.item.imageItem</upnp:class>
+            <dc:title>Delta</dc:title>
+            <dc:date>{date-4}</dc:date>
+            <res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000">http://127.0.0.1:26851/fileserver/file/{id-7}</res>
+            <upnp:albumArtURI>http://127.0.0.1:26851/fileserver/file/{id-7}</upnp:albumArtURI>
+            <upnp:icon>http://127.0.0.1:26851/fileserver/file/{id-7}</upnp:icon>
+            </item>
+            <item id="{id-6}" parentID="0" restricted="1">
+            <res protocolInfo="http-get:*:audio/mpeg:DLNA.ORG_PN=MPEG;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="19" duration="0:03:05.000" nrAudioChannels="2" sampleFrequency="44100">http://127.0.0.1:26851/fileserver/file/{id-6}</res>
+            <upnp:class>object.item.audioItem</upnp:class>
+            <dc:title>Charlie</dc:title>
+            <dc:date>{date-3}</dc:date>
+            <upnp:audioCodec>mp3</upnp:audioCodec>
+            <res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000">http://127.0.0.1:26851/icon/fileAudio.jpg</res>
+            <upnp:albumArtURI>http://127.0.0.1:26851/icon/fileAudio.jpg</upnp:albumArtURI>
+            <upnp:icon>http://127.0.0.1:26851/icon/fileAudio.jpg</upnp:icon>
+            </item>
+            <item id="{id-5}" parentID="0" restricted="1">
+            <res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="18" duration="1:02:05.500">http://127.0.0.1:26851/fileserver/file/{id-5}</res>
+            <upnp:class>object.item.videoItem</upnp:class>
+            <dc:title>Bravo &amp; Co's</dc:title>
+            <dc:date>{date-2}</dc:date>
+            <upnp:videoCodec>hevc</upnp:videoCodec>
+            <upnp:audioCodec>opus</upnp:audioCodec>
+            <res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000">http://127.0.0.1:26851/icon/fileMovie.jpg</res>
+            <upnp:albumArtURI>http://127.0.0.1:26851/icon/fileMovie.jpg</upnp:albumArtURI>
+            <upnp:icon>http://127.0.0.1:26851/icon/fileMovie.jpg</upnp:icon>
+            </item>
+            <item id="{id-1}" parentID="0" restricted="1">
+            <res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="16" duration="1:35:00.000" resolution="1920x1080" bitrate="1000000" nrAudioChannels="6" sampleFrequency="48000">http://127.0.0.1:26851/fileserver/file/{id-1}</res>
+            <res protocolInfo="http-get:*:text/srt:*">http://127.0.0.1:26851/fileserver/subtitle/{id-3}.srt</res>
+            <upnp:class>object.item.videoItem</upnp:class>
+            <dc:title>Alpha</dc:title>
+            <dc:date>{date-1}</dc:date>
+            <upnp:videoCodec>h264</upnp:videoCodec>
+            <upnp:audioCodec>ac3</upnp:audioCodec>
+            <res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000">http://127.0.0.1:26851/fileserver/thumbnail/{id-4}</res>
+            <upnp:albumArtURI>http://127.0.0.1:26851/fileserver/thumbnail/{id-4}</upnp:albumArtURI>
+            <upnp:icon>http://127.0.0.1:26851/fileserver/thumbnail/{id-4}</upnp:icon>
+            <sec:CaptionInfoEx sec:type="srt">http://127.0.0.1:26851/fileserver/subtitle/{id-3}.srt</sec:CaptionInfoEx>
+            </item>
+            </DIDL-Lite>
+            """;
+
         private string _mediaRoot = null!;
         private string _databasePath = null!;
         private DlnaOptions _options = null!;
@@ -248,6 +386,144 @@ namespace DlnaServer.IntegrationTests
                 "because the settings change alone has to re-root the narrowed folder, or a television lists nothing");
         }
 
+        /// <summary>
+        /// What a television is sent for a folder, for one file in it and for the root is the recorded DIDL-Lite,
+        /// byte for byte once identifiers, dates and the temporary folder's name are masked.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="RecordedDidl"/> was written by this test at <c>c2c9d38</c>, while Browse still read the
+        /// full <c>MediaFileDto</c>, so it pins the wire output from before Browse read its own record (ADR 0043).
+        /// No two files tie on a sort key. Regenerate it only for a deliberate wire change, and say so in the
+        /// change; the golden files beside these tests are the reference server's captures and are not this.
+        /// </remarks>
+        [Test]
+        public async Task Browse_AFolderAFileAndTheRoot_SendTheRecordedDidl()
+        {
+            // Arrange
+            _options.Library.MediaFileExtensions[".mp3"] = new MediaExtensionOptions { Mime = "AudioMpeg" };
+            _options.Library.MediaFileExtensions[".jpg"] = new MediaExtensionOptions { Mime = "ImageJpeg" };
+            _options.Library.RecentlyAddedCount = 10;
+            string[] names = ["Alpha.mkv", "Alpha.en.srt", "Bravo & Co's.mkv", "Charlie.mp3", "Delta.jpg", "Echo.mkv"];
+
+            for (var index = 0; index < names.Length; index++)
+            {
+                var path = Path.Combine(_mediaRoot, names[index]);
+                var date = new DateTime(2026, 1, 1 + index, 10, 0, 0, DateTimeKind.Utc);
+
+                File.WriteAllBytes(path, new byte[16 + index]);
+                File.SetCreationTimeUtc(path, date);
+                File.SetLastWriteTimeUtc(path, date);
+            }
+
+            using var scope = _provider.CreateScope();
+            _ = await scope.ServiceProvider.GetRequiredService<ILibraryIndexer>().IndexAsync(cancellationToken: CancellationToken.None);
+
+            var files = scope.ServiceProvider.GetRequiredService<IMediaFileRepository>();
+            var root = (await scope.ServiceProvider.GetRequiredService<IMediaDirectoryRepository>()
+                .GetSourceRootsAsync(cancellationToken: CancellationToken.None)).Single();
+            var alpha = (await files.GetByPathAsync(
+                fullPath: Path.Combine(_mediaRoot, "Alpha.mkv"),
+                cancellationToken: CancellationToken.None))!;
+            var bravo = (await files.GetByPathAsync(
+                fullPath: Path.Combine(_mediaRoot, "Bravo & Co's.mkv"),
+                cancellationToken: CancellationToken.None))!;
+            var charlie = (await files.GetByPathAsync(
+                fullPath: Path.Combine(_mediaRoot, "Charlie.mp3"),
+                cancellationToken: CancellationToken.None))!;
+
+            await files.SaveMetadataAsync(
+                publicId: alpha.PublicId,
+                metadata: new MediaMetadataResult(
+                    [
+                        new AudioStreamDto
+                        {
+                            StreamIndex = 1,
+                            Codec = "aac",
+                            Channels = 2,
+                            SampleRate = 44_100,
+                            Duration = TimeSpan.FromMinutes(90),
+                        },
+                        new AudioStreamDto
+                        {
+                            StreamIndex = 2,
+                            Codec = "ac3",
+                            Channels = 6,
+                            SampleRate = 48_000,
+                            IsDefault = true,
+                            Duration = TimeSpan.FromMinutes(95),
+                        },
+                    ],
+                    new VideoStreamDto { Width = 1920, Height = 1080, Bitrate = 8_000_000, Codec = "h264" },
+                    [new SubtitleStreamDto { StreamIndex = 3, Language = "ces" }]),
+                extractedFromContentStamp: alpha.ContentStamp,
+                cancellationToken: CancellationToken.None);
+            await files.SaveThumbnailAsync(
+                publicId: alpha.PublicId,
+                thumbnail: new GeneratedThumbnail(
+                    "/x/Alpha.mkv.jpg",
+                    DlnaMime.ImageJpeg,
+                    Width: 160,
+                    Height: 90,
+                    SizeInBytes: 1234,
+                    Content: [1, 2, 3],
+                    WasAdopted: false),
+                extractedFromContentStamp: alpha.ContentStamp,
+                cancellationToken: CancellationToken.None);
+            await files.SaveMetadataAsync(
+                publicId: bravo.PublicId,
+                metadata: new MediaMetadataResult(
+                    [new AudioStreamDto { StreamIndex = 0, Codec = "opus", Channels = 0, SampleRate = 0 }],
+                    new VideoStreamDto { Duration = TimeSpan.FromSeconds(3725.5), Width = 1280, Codec = "hevc" },
+                    []),
+                extractedFromContentStamp: bravo.ContentStamp,
+                cancellationToken: CancellationToken.None);
+            await files.SaveMetadataAsync(
+                publicId: charlie.PublicId,
+                metadata: new MediaMetadataResult(
+                    [
+                        new AudioStreamDto
+                        {
+                            StreamIndex = 0,
+                            Codec = "mp3",
+                            Channels = 2,
+                            SampleRate = 44_100,
+                            Duration = TimeSpan.FromSeconds(185),
+                        },
+                    ],
+                    null,
+                    []),
+                extractedFromContentStamp: charlie.ContentStamp,
+                cancellationToken: CancellationToken.None);
+
+            var service = CreateService(scope);
+
+            // Act
+            var folder = await service.Browse(
+                ObjectID: root.PublicId.ToString(),
+                BrowseFlag: "BrowseDirectChildren",
+                Filter: "*",
+                StartingIndex: 0,
+                RequestedCount: 0,
+                SortCriteria: string.Empty);
+            var file = await service.Browse(
+                ObjectID: alpha.PublicId.ToString(),
+                BrowseFlag: "BrowseMetadata",
+                Filter: "*",
+                StartingIndex: 0,
+                RequestedCount: 0,
+                SortCriteria: string.Empty);
+            var top = await BrowseRootAsync(service);
+
+            // Assert
+            var actual = MaskVolatile(
+                $"folder {folder.NumberReturned}/{folder.TotalMatches}\n{folder.Result}\n"
+                + $"file {file.NumberReturned}/{file.TotalMatches}\n{file.Result}\n"
+                + $"root {top.NumberReturned}/{top.TotalMatches}\n{top.Result}");
+
+            actual.Should().Be(RecordedDidl,
+                "because Browse must send a television exactly what it sent before it read a record of its own");
+        }
+
         private async Task<List<string>> WaitForRootTitlesAsync(
             string expected,
             RecordingLoggerProvider logs,
@@ -298,6 +574,37 @@ namespace DlnaServer.IntegrationTests
         private void CreateFile(string relativePath)
         {
             File.WriteAllBytes(Path.Combine(_mediaRoot, relativePath), new byte[16]);
+        }
+
+        /// <remarks>
+        /// Each identifier and each date is replaced by a numbered token in the order it first appears, so a
+        /// value that moved from one element to another still fails the comparison; the folder's own name is
+        /// the temporary one the fixture created. One element per line, so a failure points at the line.
+        /// </remarks>
+        private string MaskVolatile(string replies)
+        {
+            var dates = new Dictionary<string, string>(StringComparer.Ordinal);
+            var ids = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            var masked = replies.Replace(Path.GetFileName(_mediaRoot), "{folder}", StringComparison.Ordinal);
+            masked = Regex.Replace(masked, @"\d{4}-\d{2}-\d{2}T[\d:.]+Z", match => Token(dates, match.Value, "date"));
+            masked = Regex.Replace(
+                masked,
+                "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+                match => Token(ids, match.Value, "id"));
+
+            return masked.Replace("><", ">\n<", StringComparison.Ordinal);
+
+            static string Token(Dictionary<string, string> seen, string value, string kind)
+            {
+                if (!seen.TryGetValue(value, out var token))
+                {
+                    token = $"{{{kind}-{seen.Count + 1}}}";
+                    seen.Add(value, token);
+                }
+
+                return token;
+            }
         }
 
         private sealed class CountingOptionsMonitor : IOptionsMonitor<DlnaOptions>

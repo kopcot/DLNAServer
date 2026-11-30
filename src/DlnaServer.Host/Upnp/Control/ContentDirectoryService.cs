@@ -147,7 +147,7 @@ namespace DlnaServer.Host.Upnp.Control
             }
 
             List<MediaDirectoryDto> pagedContainers;
-            List<MediaFileDto> pagedFiles;
+            List<MediaFileBrowseDto> pagedFiles;
             uint totalMatches;
 
             if (isRoot)
@@ -161,7 +161,7 @@ namespace DlnaServer.Host.Upnp.Control
                 // Recently added files should not be sorted out differently as by by descending by created date-time
                 var recentCount = _options.CurrentValue.Library.RecentlyAddedCount;
                 var recentlyAdded = recentCount > 0
-                    ? await _files.GetRecentlyAddedAsync(recentCount, cancellationToken)
+                    ? await _files.GetBrowseRecentlyAddedAsync(recentCount, cancellationToken)
                     : [];
 
                 var (containers, files) = ComposeRoot(roots, recentlyAdded, options);
@@ -203,7 +203,7 @@ namespace DlnaServer.Host.Upnp.Control
 
                 pagedFiles =
                 [
-                    .. await _files.GetByDirectoryPageAsync(
+                    .. await _files.GetBrowseByDirectoryPageAsync(
                         publicId,
                         fileSkip,
                         fileTake,
@@ -288,7 +288,7 @@ namespace DlnaServer.Host.Upnp.Control
                 document.Containers =
                     [DidlMapper.MapContainer(directory, endpoint, DidlMapper.ParentIdOf(directory))];
             }
-            else if (await _files.GetByPublicIdAsync(publicId, cancellationToken) is { } file)
+            else if (await _files.GetBrowseByPublicIdAsync(publicId, cancellationToken) is { } file)
             {
                 var subtitles = await LoadSubtitlesAsync([file], cancellationToken);
 
@@ -325,21 +325,21 @@ namespace DlnaServer.Host.Upnp.Control
         /// running while that list was still empty - one reordered statement from the defect returning,
         /// with nothing about it failing to compile.
         /// <para>
-        /// Recently added therefore stays in the order <c>GetRecentlyAddedAsync</c> produced - newest
+        /// Recently added therefore stays in the order <c>GetBrowseRecentlyAddedAsync</c> produced - newest
         /// indexed first - whatever <c>SortCriteria</c> asks for. That is deliberate: the list means
         /// nothing in any other order.
         /// </para>
         /// </remarks>
-        internal static (List<MediaDirectoryDto> Containers, List<MediaFileDto> Files) ComposeRoot(
+        internal static (List<MediaDirectoryDto> Containers, List<MediaFileBrowseDto> Files) ComposeRoot(
             IReadOnlyList<MediaDirectoryDto> roots,
-            IReadOnlyList<MediaFileDto> recentlyAdded,
+            IReadOnlyList<MediaFileBrowseDto> recentlyAdded,
             BrowseRequest options)
         {
             var containers = new List<MediaDirectoryDto>(roots);
 
             Sort(containers, options);
 
-            return (containers, new List<MediaFileDto>(recentlyAdded));
+            return (containers, new List<MediaFileBrowseDto>(recentlyAdded));
         }
 
         private static void Sort(List<MediaDirectoryDto> containers, BrowseRequest options)
@@ -368,9 +368,9 @@ namespace DlnaServer.Host.Upnp.Control
         /// whole service stood up - which is why the off-by-one that threw out of every Browse on a
         /// fresh deployment had no test to catch it.
         /// </remarks>
-        internal static (List<MediaDirectoryDto> Containers, List<MediaFileDto> Files) Paginate(
+        internal static (List<MediaDirectoryDto> Containers, List<MediaFileBrowseDto> Files) Paginate(
             List<MediaDirectoryDto> containers,
-            List<MediaFileDto> files,
+            List<MediaFileBrowseDto> files,
             BrowseRequest options)
         {
             var containerStart = Math.Min(options.StartingIndex, containers.Count);
@@ -420,7 +420,7 @@ namespace DlnaServer.Host.Upnp.Control
         /// </para>
         /// </remarks>
         internal static void WarmPreviews(
-            IReadOnlyList<MediaFileDto> files,
+            IReadOnlyList<MediaFileBrowseDto> files,
             DlnaOptions options,
             IMediaCacheBacklog backlog)
         {
@@ -440,7 +440,12 @@ namespace DlnaServer.Host.Upnp.Control
                 // database holds by it, and only falls back to the file beside the media.
                 _ = backlog.TryEnqueue(new MediaCacheRequest(
                     thumbnailPublicId,
-                    ThumbnailPath.Resolve(file, options, ThumbnailPath.DefaultExtension),
+                    ThumbnailPath.Resolve(
+                        file.PublicId,
+                        fullPath: file.FullPath,
+                        fileName: file.FileName,
+                        options,
+                        ThumbnailPath.DefaultExtension),
                     CachedContentClass.Thumbnail));
             }
         }
@@ -450,7 +455,7 @@ namespace DlnaServer.Host.Upnp.Control
         /// the page has any, or subtitles are switched off.
         /// </summary>
         private async Task<IReadOnlyDictionary<Guid, IReadOnlyList<SubtitleFileDto>>> LoadSubtitlesAsync(
-            IReadOnlyList<MediaFileDto> files,
+            IReadOnlyList<MediaFileBrowseDto> files,
             CancellationToken cancellationToken)
         {
             if (!_options.CurrentValue.Compatibility.SendSubtitles)
@@ -470,7 +475,7 @@ namespace DlnaServer.Host.Upnp.Control
 
         private static IReadOnlyList<SubtitleFileDto> SubtitlesOf(
             IReadOnlyDictionary<Guid, IReadOnlyList<SubtitleFileDto>> subtitles,
-            MediaFileDto file,
+            MediaFileBrowseDto file,
             DlnaOptions options)
         {
             return subtitles.TryGetValue(file.PublicId, out var found)

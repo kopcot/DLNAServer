@@ -33,6 +33,14 @@ namespace DlnaServer.Persistence.Repositories
         Task<MediaFileDto?> GetByPublicIdAsync(Guid publicId, CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// <see cref="GetByPublicIdAsync"/> in the shape a ContentDirectory <c>BrowseMetadata</c> reply is
+        /// built from, hidden by the same rule.
+        /// </summary>
+        Task<MediaFileBrowseDto?> GetBrowseByPublicIdAsync(
+            Guid publicId,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// Loads a file together with the metadata, subtitles and thumbnail a DIDL-Lite item needs.
         /// </summary>
         Task<MediaFileDetailsDto?> GetWithDetailsAsync(Guid publicId, CancellationToken cancellationToken = default);
@@ -67,6 +75,18 @@ namespace DlnaServer.Persistence.Repositories
             CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// <see cref="GetByDirectoryPageAsync"/> in the shape a ContentDirectory Browse page is built from:
+        /// the same rows in the same order, without the columns no DIDL-Lite item carries.
+        /// </summary>
+        Task<IReadOnlyList<MediaFileBrowseDto>> GetBrowseByDirectoryPageAsync(
+            Guid directoryPublicId,
+            int skip,
+            int take,
+            bool sortByDate,
+            bool descending,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// Where a file sits among the playable files of its folder, and the identifiers either side.
         /// </summary>
         /// <remarks>
@@ -87,6 +107,14 @@ namespace DlnaServer.Persistence.Repositories
         /// Most recently indexed files, newest first. Surfaced as a synthetic listing in the DLNA root.
         /// </summary>
         Task<IReadOnlyList<MediaFileDto>> GetRecentlyAddedAsync(
+            int count,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// <see cref="GetRecentlyAddedAsync"/> in the shape the DLNA root listing is built from: the same
+        /// rows in the same order.
+        /// </summary>
+        Task<IReadOnlyList<MediaFileBrowseDto>> GetBrowseRecentlyAddedAsync(
             int count,
             CancellationToken cancellationToken = default);
 

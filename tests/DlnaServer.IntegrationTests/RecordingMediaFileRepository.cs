@@ -121,6 +121,13 @@ namespace DlnaServer.IntegrationTests
             return Task.FromResult(File);
         }
 
+        public Task<MediaFileBrowseDto?> GetBrowseByPublicIdAsync(
+            Guid publicId,
+            CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+
         public Task<MediaFileDetailsDto?> GetWithDetailsAsync(Guid publicId, CancellationToken cancellationToken = default)
         {
             throw new NotSupportedException();
@@ -149,6 +156,17 @@ namespace DlnaServer.IntegrationTests
             throw new NotSupportedException();
         }
 
+        public Task<IReadOnlyList<MediaFileBrowseDto>> GetBrowseByDirectoryPageAsync(
+            Guid directoryPublicId,
+            int skip,
+            int take,
+            bool sortByDate,
+            bool descending,
+            CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+
         public Task<MediaFileNeighboursDto> GetPlayableNeighboursAsync(
             Guid directoryPublicId,
             Guid filePublicId,
@@ -159,6 +177,13 @@ namespace DlnaServer.IntegrationTests
 
         public Task<IReadOnlyList<MediaFileDto>> GetRecentlyAddedAsync(
             int maxCount,
+            CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<IReadOnlyList<MediaFileBrowseDto>> GetBrowseRecentlyAddedAsync(
+            int count,
             CancellationToken cancellationToken = default)
         {
             throw new NotSupportedException();

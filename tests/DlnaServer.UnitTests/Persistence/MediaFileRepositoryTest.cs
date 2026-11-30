@@ -1788,7 +1788,8 @@ namespace DlnaServer.UnitTests.Persistence
 
         /// <summary>
         /// The listing's audio fields and the fallback duration describe one track - the flagged default,
-        /// else the lowest stream index - in each of the three hand-written copies of the projection.
+        /// else the lowest stream index - in each of the four hand-written copies of the projection, read
+        /// through every method that uses one.
         /// </summary>
         [TestCase(true, "ac3", 6, 48_000, 95, TestName = "ListingProjections_WithAFlaggedTrack_DescribeTheFlaggedTrack")]
         [TestCase(false, "aac", 2, 44_100, 90, TestName = "ListingProjections_WithNoFlaggedTrack_DescribeTheFirstTrack")]
@@ -1802,8 +1803,11 @@ namespace DlnaServer.UnitTests.Persistence
             // Arrange
             await using var context = _database.CreateContext();
             var repository = CreateRepository(context);
+            var folders = await CreateDirectoryRepository(context).AddRangeAsync(
+                directories: [CreateDirectory("/media", "media", depth: 1, isSourceRoot: true)],
+                cancellationToken: CancellationToken.None);
             var stored = await repository.AddRangeAsync(
-                files: [CreateFile("/media/dubbed.mkv")],
+                files: [CreateFile("/media/dubbed.mkv") with { DirectoryPublicId = folders[0].PublicId }],
                 cancellationToken: CancellationToken.None);
 
             await repository.SaveMetadataAsync(
@@ -1829,12 +1833,20 @@ namespace DlnaServer.UnitTests.Persistence
                 CancellationToken.None);
 
             // Act
-            var actual = await ReadThroughEveryProjectionAsync(repository, "/media/dubbed.mkv", stored[0].PublicId);
+            var full = await ReadThroughEveryProjectionAsync(repository, "/media/dubbed.mkv", stored[0].PublicId);
+            var browse = await ReadThroughEveryBrowseProjectionAsync(repository, folders[0].PublicId, stored[0].PublicId);
 
             // Assert
             (string? Codec, int? Channels, int? SampleRate, TimeSpan? Duration) expected =
                 (expectedCodec, expectedChannels, expectedSampleRate, TimeSpan.FromMinutes(expectedMinutes));
-            actual.Select(static p => (p.Copy, Track: (p.File.AudioCodec, p.File.AudioChannels, p.File.AudioSampleRate, p.File.Duration)))
+            var actual = full
+                .Select(static p => (p.Copy, Track: (p.File.AudioCodec, p.File.AudioChannels, p.File.AudioSampleRate, p.File.Duration)))
+                .Concat(browse.Select(static p =>
+                    (p.Copy, Track: (p.File.AudioCodec, p.File.AudioChannels, p.File.AudioSampleRate, p.File.Duration))))
+                .ToList();
+            actual.Select(static p => p.Copy).Should().HaveCount(6,
+                "because the three full copies and the three Browse reads are each checked");
+            actual
                 .Should().Equal(
                     actual.Select(p => (p.Copy, Track: expected)),
                     "because every copy picks the flagged track first and the lowest stream index after it, and takes "
@@ -1869,6 +1881,192 @@ namespace DlnaServer.UnitTests.Persistence
                 .Should().Equal(
                     actual.Select(p => (p.Copy, hasSubtitleTrack)),
                     "because every copy of the projection reports an embedded subtitle track exactly when one is stored");
+        }
+
+        /// <summary>
+        /// Browse reads a narrower record than the rest of the server, and a television must be told the
+        /// same thing about every file it would have been told from the full one: the same rows in the same
+        /// order, with every column the two records share equal.
+        /// </summary>
+        [TestCase(false, false, TestName = "GetBrowseByDirectoryPageAsync_ByTitle_AgreesWithTheFullProjection")]
+        [TestCase(false, true, TestName = "GetBrowseByDirectoryPageAsync_ByTitleDescending_AgreesWithTheFullProjection")]
+        [TestCase(true, false, TestName = "GetBrowseByDirectoryPageAsync_ByDate_AgreesWithTheFullProjection")]
+        [TestCase(true, true, TestName = "GetBrowseByDirectoryPageAsync_ByDateDescending_AgreesWithTheFullProjection")]
+        public async Task GetBrowseByDirectoryPageAsync_AgreesWithTheFullProjection(bool sortByDate, bool descending)
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepository(context);
+            var directoryId = await SeedBrowseLibraryAsync(context, repository);
+
+            // Act
+            var full = await repository.GetByDirectoryPageAsync(
+                directoryPublicId: directoryId,
+                skip: 1,
+                take: 2,
+                sortByDate: sortByDate,
+                descending: descending,
+                cancellationToken: CancellationToken.None);
+            var browse = await repository.GetBrowseByDirectoryPageAsync(
+                directoryPublicId: directoryId,
+                skip: 1,
+                take: 2,
+                sortByDate: sortByDate,
+                descending: descending,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            full.Should().HaveCount(2, "because the page is cut from a folder of three");
+            browse.Should().BeEquivalentTo(
+                full,
+                static o => o.ExcludingMissingMembers().WithStrictOrdering(),
+                "because a Browse page carries the same files, in the same order, described the same way");
+        }
+
+        /// <summary>
+        /// Two files that tie on every sort key - one title, one date - are each shown exactly once when a
+        /// television pages through the folder one item at a time, in either record and every sort.
+        /// </summary>
+        [TestCase(false, false, TestName = "GetByDirectoryPageAsync_ByTitle_WithTiedFiles_PagesEachOnce")]
+        [TestCase(false, true, TestName = "GetByDirectoryPageAsync_ByTitleDescending_WithTiedFiles_PagesEachOnce")]
+        [TestCase(true, false, TestName = "GetByDirectoryPageAsync_ByDate_WithTiedFiles_PagesEachOnce")]
+        [TestCase(true, true, TestName = "GetByDirectoryPageAsync_ByDateDescending_WithTiedFiles_PagesEachOnce")]
+        public async Task GetByDirectoryPageAsync_WithTiedFiles_PagesEachOnce(bool sortByDate, bool descending)
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepository(context);
+            var folders = await CreateDirectoryRepository(context).AddRangeAsync(
+                directories: [CreateDirectory("/media/Films", "Films", depth: 2, isSourceRoot: false)],
+                cancellationToken: CancellationToken.None);
+            var stored = await repository.AddRangeAsync(
+                files:
+                [
+                    CreateFile("/media/Films/Film.mkv") with { DirectoryPublicId = folders[0].PublicId },
+                    CreateFile("/media/Films/Film.mp4") with { DirectoryPublicId = folders[0].PublicId },
+                ],
+                cancellationToken: CancellationToken.None);
+
+            // Act
+            var full = new List<Guid>(2);
+            var browse = new List<Guid>(2);
+
+            for (var skip = 0; skip < 2; skip++)
+            {
+                full.AddRange((await repository.GetByDirectoryPageAsync(
+                    directoryPublicId: folders[0].PublicId,
+                    skip: skip,
+                    take: 1,
+                    sortByDate: sortByDate,
+                    descending: descending,
+                    cancellationToken: CancellationToken.None)).Select(static f => f.PublicId));
+                browse.AddRange((await repository.GetBrowseByDirectoryPageAsync(
+                    directoryPublicId: folders[0].PublicId,
+                    skip: skip,
+                    take: 1,
+                    sortByDate: sortByDate,
+                    descending: descending,
+                    cancellationToken: CancellationToken.None)).Select(static f => f.PublicId));
+            }
+
+            // Assert
+            full.Should().BeEquivalentTo(stored.Select(static f => f.PublicId),
+                "because two pages of one item each must show both tied files, neither of them twice");
+            browse.Should().Equal(full,
+                "because Browse pages the tied files in the same order as the full record");
+        }
+
+        /// <summary>
+        /// The agreement tests compare only the members the two records share, so a member renamed or retyped
+        /// on one record and not the other would drop out of the comparison silently.
+        /// </summary>
+        [Test]
+        public void MediaFileBrowseDto_EveryProperty_IsOnTheFullRecordWithTheSameType()
+        {
+            // Arrange
+            var full = typeof(MediaFileDto).GetProperties()
+                .ToDictionary(static p => p.Name, static p => p.PropertyType, StringComparer.Ordinal);
+
+            // Act
+            var unmatched = typeof(MediaFileBrowseDto).GetProperties()
+                .Where(p => !full.TryGetValue(p.Name, out var type) || type != p.PropertyType)
+                .Select(static p => $"{p.PropertyType.Name} {p.Name}")
+                .ToList();
+
+            // Assert
+            typeof(MediaFileBrowseDto).GetProperties().Should().NotBeEmpty(
+                "because a record with no properties would pass the comparison below vacuously");
+            unmatched.Should().BeEmpty(
+                "because every Browse column must be compared with the full record's column of the same name and type");
+        }
+
+        [Test]
+        public async Task GetBrowseRecentlyAddedAsync_AgreesWithTheFullProjection()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepository(context);
+            _ = await SeedBrowseLibraryAsync(context, repository);
+
+            // Act
+            var full = await repository.GetRecentlyAddedAsync(
+                count: 2,
+                cancellationToken: CancellationToken.None);
+            var browse = await repository.GetBrowseRecentlyAddedAsync(
+                count: 2,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            full.Select(static f => f.Title).Should().Equal(["Bravo", "Alpha"],
+                "because the newest two indexed come first, and the indexing order differs from the title order");
+            browse.Should().BeEquivalentTo(
+                full,
+                static o => o.ExcludingMissingMembers().WithStrictOrdering(),
+                "because the root listing carries the same files, in the same order, described the same way");
+        }
+
+        [Test]
+        public async Task GetBrowseByPublicIdAsync_AgreesWithTheFullProjection()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepository(context);
+            var directoryId = await SeedBrowseLibraryAsync(context, repository);
+            var listed = await repository.GetByDirectoryPageAsync(
+                directoryPublicId: directoryId,
+                skip: 0,
+                take: int.MaxValue,
+                sortByDate: false,
+                descending: false,
+                cancellationToken: CancellationToken.None);
+
+            // Act
+            var full = new List<MediaFileDto?>(listed.Count);
+            var browse = new List<MediaFileBrowseDto?>(listed.Count);
+
+            foreach (var file in listed)
+            {
+                full.Add(await repository.GetByPublicIdAsync(
+                    publicId: file.PublicId,
+                    cancellationToken: CancellationToken.None));
+                browse.Add(await repository.GetBrowseByPublicIdAsync(
+                    publicId: file.PublicId,
+                    cancellationToken: CancellationToken.None));
+            }
+
+            // Assert
+            full.Should().Contain(static f => f!.ThumbnailPublicId != null && f.AudioCodec == "ac3" && f.Width == 1920,
+                "because the comparison means nothing unless the extracted metadata and the preview are in it");
+            full.Should().Contain(static f => f!.Duration == TimeSpan.FromMinutes(100) && f.AudioCodec == "ac3",
+                "because the comparison means nothing unless a video's own duration wins over its audio track's");
+            full.Should().Contain(static f => f!.HasSubtitleFiles && f.DlnaProfileName == "AVC_MKV_HP_HD_AAC_MULTI5",
+                "because the comparison means nothing unless a linked subtitle and a stored profile are in it");
+            full.Should().Contain(static f => f!.Mime == DlnaMime.VideoMp4 && f.SizeInBytes == 2048 && !f.HasSubtitleFiles,
+                "because the comparison means nothing unless another type, another size and a removed link are in it");
+            browse.Should().BeEquivalentTo(
+                full,
+                static o => o.ExcludingMissingMembers().WithStrictOrdering(),
+                "because BrowseMetadata describes a file exactly as the full lookup by identifier does");
         }
 
         /// <summary>
@@ -2194,6 +2392,134 @@ namespace DlnaServer.UnitTests.Persistence
                 ("SearchAsync", viaSearch.Single()),
                 ("GetWithDetailsAsync", viaDetails!.File),
             ];
+        }
+
+        private static async Task<IReadOnlyList<(string Copy, MediaFileBrowseDto File)>> ReadThroughEveryBrowseProjectionAsync(
+            MediaFileRepository repository,
+            Guid directoryPublicId,
+            Guid publicId)
+        {
+            var viaPage = await repository.GetBrowseByDirectoryPageAsync(
+                directoryPublicId: directoryPublicId,
+                skip: 0,
+                take: int.MaxValue,
+                sortByDate: false,
+                descending: false,
+                cancellationToken: CancellationToken.None);
+            var viaRecentlyAdded = await repository.GetBrowseRecentlyAddedAsync(
+                count: 10,
+                cancellationToken: CancellationToken.None);
+            var viaMetadata = await repository.GetBrowseByPublicIdAsync(
+                publicId: publicId,
+                cancellationToken: CancellationToken.None);
+
+            return
+            [
+                ("GetBrowseByDirectoryPageAsync", viaPage.Single()),
+                ("GetBrowseRecentlyAddedAsync", viaRecentlyAdded.Single()),
+                ("GetBrowseByPublicIdAsync", viaMetadata!),
+            ];
+        }
+
+        /// <remarks>
+        /// Three files in one folder whose title order, date order and indexing order all differ, so a
+        /// Browse read that ordered or sliced differently from the full one cannot agree with it by
+        /// coincidence. One carries extracted metadata - a video duration that differs from its default audio
+        /// track's - and a preview, one a linked subtitle and a stored profile, and one, of another type and
+        /// size, only a subtitle link that was removed.
+        /// </remarks>
+        private static async Task<Guid> SeedBrowseLibraryAsync(DlnaDbContext context, MediaFileRepository repository)
+        {
+            var folders = await CreateDirectoryRepository(context).AddRangeAsync(
+                directories: [CreateDirectory("/media/Films", "Films", depth: 2, isSourceRoot: false)],
+                cancellationToken: CancellationToken.None);
+            var directoryId = folders[0].PublicId;
+            var stored = await repository.AddRangeAsync(
+                files:
+                [
+                    CreateFile("/media/Films/Alpha.mkv") with
+                    {
+                        DirectoryPublicId = directoryId,
+                        FileCreatedUtc = new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc),
+                        IndexedUtc = new DateTime(2026, 6, 2, 0, 0, 0, DateTimeKind.Utc),
+                    },
+                    CreateFile("/media/Films/Bravo.mkv") with
+                    {
+                        DirectoryPublicId = directoryId,
+                        DlnaProfileName = "AVC_MKV_HP_HD_AAC_MULTI5",
+                        FileCreatedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                        IndexedUtc = new DateTime(2026, 6, 3, 0, 0, 0, DateTimeKind.Utc),
+                    },
+                    CreateFile("/media/Films/Charlie.mp4") with
+                    {
+                        DirectoryPublicId = directoryId,
+                        Extension = ".mp4",
+                        Mime = DlnaMime.VideoMp4,
+                        SizeInBytes = 2048,
+                        FileCreatedUtc = new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc),
+                        IndexedUtc = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc),
+                    },
+                ],
+                cancellationToken: CancellationToken.None);
+            var alpha = stored.Single(static f => f.Title == "Alpha");
+            var bravo = stored.Single(static f => f.Title == "Bravo");
+            var charlie = stored.Single(static f => f.Title == "Charlie");
+            var subtitles = new SubtitleRepository(context);
+
+            await repository.SaveMetadataAsync(
+                alpha.PublicId,
+                new MediaMetadataResult(
+                    [
+                        CreateAudio(index: 1, language: "eng") with { SampleRate = 44_100, Duration = TimeSpan.FromMinutes(90) },
+                        CreateAudio(index: 2, language: "ces", isDefault: true) with
+                        {
+                            Codec = "ac3",
+                            Channels = 6,
+                            SampleRate = 48_000,
+                            Duration = TimeSpan.FromMinutes(95),
+                        },
+                    ],
+                    new VideoStreamDto
+                    {
+                        Duration = TimeSpan.FromMinutes(100),
+                        Width = 1920,
+                        Height = 1080,
+                        Bitrate = 8_000_000,
+                        Codec = "h264",
+                    },
+                    [new SubtitleStreamDto { StreamIndex = 3, Language = "ces" }]),
+                alpha.ContentStamp,
+                CancellationToken.None);
+            await repository.SaveThumbnailAsync(
+                alpha.PublicId,
+                new GeneratedThumbnail(
+                    "/media/Films/.@__thumb/Alpha.mkv.jpg",
+                    DlnaMime.ImageJpeg,
+                    Width: 480,
+                    Height: 270,
+                    SizeInBytes: 4,
+                    Content: [1, 2, 3, 4],
+                    WasAdopted: false),
+                alpha.ContentStamp,
+                CancellationToken.None);
+            _ = await subtitles.AddManualAsync(
+                mediaFilePublicId: bravo.PublicId,
+                relativePath: "Bravo.en.srt",
+                language: "eng",
+                cancellationToken: CancellationToken.None);
+            _ = await subtitles.AddManualAsync(
+                mediaFilePublicId: charlie.PublicId,
+                relativePath: "Charlie.en.srt",
+                language: "eng",
+                cancellationToken: CancellationToken.None);
+            var charlieLinks = await subtitles.GetForFilesAsync(
+                mediaFilePublicIds: [charlie.PublicId],
+                cancellationToken: CancellationToken.None);
+            await subtitles.RemoveAsync(
+                publicId: charlieLinks[charlie.PublicId].Single().PublicId,
+                cancellationToken: CancellationToken.None);
+
+            return directoryId;
         }
 
         private static AudioStreamDto CreateAudio(int index, string? language, bool isDefault = false)
@@ -2654,6 +2980,141 @@ namespace DlnaServer.UnitTests.Persistence
             // Assert
             found.Should().BeNull(
                 "because hiding these must also stop a link kept from an earlier listing from working");
+        }
+
+        [Test]
+        public async Task GetBrowseByPublicIdAsync_StillReturnsAFileUnderAnExcludedFolder()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepository(context, "@Recycle");
+            var stored = await repository.AddRangeAsync(
+                files: [CreateFile("/media/@Recycle/old.mkv")],
+                cancellationToken: CancellationToken.None);
+
+            // Act
+            var found = await repository.GetBrowseByPublicIdAsync(
+                publicId: stored[0].PublicId,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            found.Should().NotBeNull(
+                "because BrowseMetadata is hidden like delivery by identifier, which excluded folders do not govern");
+        }
+
+        [Test]
+        public async Task GetBrowseByPublicIdAsync_ForAFileUnderATemporarilyHiddenFolder_ReturnsNothing()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepositoryHiding(context, temporarilyHidden: "Private");
+            var stored = await repository.AddRangeAsync(
+                files: [CreateFile("/media/Films/Private/hidden.mkv")],
+                cancellationToken: CancellationToken.None);
+
+            // Act
+            var found = await repository.GetBrowseByPublicIdAsync(
+                publicId: stored[0].PublicId,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            found.Should().BeNull(
+                "because a television must not be able to describe a file it can no longer stream");
+        }
+
+        [Test]
+        public async Task GetBrowseByDirectoryPageAsync_WithExcludeHidden_OmitsFilesUnderAnExcludedFolder()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var directories = CreateDirectoryRepository(context, "@Recycle");
+            var stored = await directories.AddRangeAsync(
+                directories: [CreateDirectory("/media/@Recycle", "@Recycle", depth: 2, isSourceRoot: false)],
+                cancellationToken: CancellationToken.None);
+            var repository = CreateRepository(context, "@Recycle");
+            _ = await repository.AddRangeAsync(
+                files: [CreateFile("/media/@Recycle/old.mkv") with { DirectoryPublicId = stored[0].PublicId }],
+                cancellationToken: CancellationToken.None);
+
+            // Act
+            var actual = await repository.GetBrowseByDirectoryPageAsync(
+                directoryPublicId: stored[0].PublicId,
+                skip: 0,
+                take: int.MaxValue,
+                sortByDate: false,
+                descending: false,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            actual.Should().BeEmpty(
+                "because a television is shown the same library as the admin pages, excluded folders and all");
+        }
+
+        [Test]
+        public async Task GetBrowseRecentlyAddedAsync_WithExcludeHidden_OmitsFilesUnderAnExcludedFolder()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepository(context, "@Recycle");
+            _ = await repository.AddRangeAsync(
+                files: [CreateFile("/media/@Recycle/old.mkv"), CreateFile("/media/Films/new.mkv")],
+                cancellationToken: CancellationToken.None);
+
+            // Act
+            var actual = await repository.GetBrowseRecentlyAddedAsync(
+                count: 10,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            actual.Select(static f => f.FileName).Should().Equal(["new.mkv"],
+                "because the root's recently added list hides excluded folders like every other listing");
+        }
+
+        [Test]
+        public async Task GetBrowseByDirectoryPageAsync_ForATemporarilyHiddenFolder_OmitsItsFiles()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var folders = await CreateDirectoryRepository(context).AddRangeAsync(
+                directories: [CreateDirectory("/media/Films/Private", "Private", depth: 3, isSourceRoot: false)],
+                cancellationToken: CancellationToken.None);
+            var repository = CreateRepositoryHiding(context, temporarilyHidden: "Private");
+            _ = await repository.AddRangeAsync(
+                files: [CreateFile("/media/Films/Private/hidden.mkv") with { DirectoryPublicId = folders[0].PublicId }],
+                cancellationToken: CancellationToken.None);
+
+            // Act
+            var actual = await repository.GetBrowseByDirectoryPageAsync(
+                directoryPublicId: folders[0].PublicId,
+                skip: 0,
+                take: int.MaxValue,
+                sortByDate: false,
+                descending: false,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            actual.Should().BeEmpty(
+                "because a television is not shown a temporarily hidden folder's files, as the admin pages are not");
+        }
+
+        [Test]
+        public async Task GetBrowseRecentlyAddedAsync_ForATemporarilyHiddenFolder_OmitsItsFiles()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepositoryHiding(context, temporarilyHidden: "Private");
+            _ = await repository.AddRangeAsync(
+                files: [CreateFile("/media/Films/Private/hidden.mkv"), CreateFile("/media/Films/new.mkv")],
+                cancellationToken: CancellationToken.None);
+
+            // Act
+            var actual = await repository.GetBrowseRecentlyAddedAsync(
+                count: 10,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            actual.Select(static f => f.FileName).Should().Equal(["new.mkv"],
+                "because the root's recently added list hides a temporarily hidden folder like every other listing");
         }
 
         /// <remarks>
