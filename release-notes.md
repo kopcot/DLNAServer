@@ -38,6 +38,8 @@ Both can also be done from the admin pages: *Allow the next scan to remove them*
 
 **`logs/app.log` is now written once a second rather than line by line**, which takes that work off every request a television makes while it plays. A line can therefore reach the file up to a second after it happened, and if the server is killed outright the last second of `app.log` can be missing. `error.log`, `slowQuery.log` and `uploadSecurity.log` are still written at once.
 
+**Folder listings are built with less memory**, and *Answer folder listings with less memory*, under *Compatibility* on Settings, turns that off again - `Dlna.Compatibility.AnswerBrowseOutsideSoapCore` in `config.json`. Your televisions receive exactly the same answer either way, so leave it on unless one stops listing folders after this update; the change applies to the next listing, without a restart.
+
 Upgrading costs nothing: the index is kept and no rescan is needed.
 
 ## 2.0

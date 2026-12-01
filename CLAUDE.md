@@ -41,10 +41,12 @@ question needs settling, and write nothing into it.
 >
 > **State.** Running on the NAS, working set 563.4 MB → **177.7 MB** after the memory pass and
 > **202.3 MB** read on 2026-11-30 after 12 h on `2.1.1129`, a television plays from it,
-> **1,438 tests at 0 warnings**, no vulnerable packages. **The NAS was last seen on `2.1.1129`**:
-> `http://192.168.1.200:26853/admin/about` reported `2.1.1129+c6e1e05` on 2026-11-30 (re-read 2026-12-01), deployed with
-> `NasBuild.sh` to `T:\apps\Dlna-server` on 2026-11-29 21:48 - so it is behind any later product
-> version. See "Where things stand" in docs/decisions.md section 8. Three `/review-all --full`
+> **1,663 tests at 0 warnings**, no vulnerable packages. **The NAS was last seen on `2.1.1201+56e7e08`**:
+> `http://192.168.1.200:26853/admin/about` reported it on 2026-12-01 (re-read the same evening), on .NET 8.0.20,
+> deployed with `NasBuild.sh` to `T:\apps\Dlna-server` on 2026-12-01 20:04 - `56e7e08` is the commit before
+> perf batch B3, so it is behind any later commit, and the restart leak is verified gone there (three
+> in-process restarts, the managed heap back to 12.6-17.7 MB each time). See "Where things stand" in
+> docs/decisions.md section 8. Three `/review-all --full`
 > passes and a deduplication pass have run and everything they raised is closed except the items listed
 > below. The third pass (2026-09-08, whole-tree) found two Blockers in the configuration-reload path -
 > a failed or missing re-read blanked every setting and the next scan cascade-deleted the index, and one
@@ -154,7 +156,7 @@ dotnet run --project src\DlnaServer.Host                                        
 
 **Uploading is the only path that writes into the media tree, and it ships off.** `Dlna.Upload.Enabled` is read **once at startup** - the endpoint is created then or not at all, which is what makes the setting's "needs a restart" real rather than a note in the page - so with it off there is no route that accepts a file. On, `/admin/upload` is a statically rendered page posting a plain `multipart/form-data` form to `UploadController` at `/admin/upload/files`, which streams each part to disc with `MultipartReader`; nothing travels over the Blazor circuit and there is still no JavaScript. `UploadDestination` re-derives the allowed folders from configuration rather than trusting the form, `UploadFileName` accepts only extensions the library would index, and every file is recorded in `logs/uploadSecurity.log`. See `docs/history.md` section 6n for the three defects that only running it found.
 
-`Dlna.Compatibility` holds the device escape hatches — `SendDlnaResponseHeaders` and `UseLegacyInvertedSearchTargetMatch` restore the reference's behaviour if a TV regresses.
+`Dlna.Compatibility` holds the device escape hatches — `SendDlnaResponseHeaders` and `UseLegacyInvertedSearchTargetMatch` restore the reference's behaviour if a TV regresses, and `AnswerBrowseOutsideSoapCore` off hands every Browse back to SoapCore (ADR 0053).
 
 ### Conventions for the rewrite
 
@@ -178,6 +180,7 @@ dotnet run --project src\DlnaServer.Host                                        
 - **Architecture rules are tested**, not just documented - `tests/DlnaServer.ArchitectureTests` fails the build if Core gains an EF or ASP.NET dependency, if `Upnp`/`Media` reach into persistence, if an entity turns public or appears on a public signature, or if a DTO gains a settable property.
 - **An architecture change updates the picture in the same change.**
     - *Architecture change* means any of: a hosted service, controller, SOAP service, repository or store added, removed or renamed; a new caller of one of them; a dependency between projects; a new store of state.
+    - Not one: a memo or derived cache inside an existing component - a pure function of configuration or constants, called only from where its value was already built, so it adds no edge between drawn components - is not a new store of state and is not drawn (`DeviceDescriptionCache`, the `DlnaProtocolInfo` tables, the source-list memo).
     - Edit the Mermaid block under *How the pieces talk* in `docs/architecture.md` first, from the code rather than from the old picture: the gitdiagram original this replaced had three arrows the code never did.
     - Then re-render `docs/architecture.png` from that block, so the two never disagree. Render it with Mermaid 11 in a browser page: `theme: "base"`, `flowchart: { useMaxWidth: false, nodeSpacing: 25, rankSpacing: 60 }`, `themeVariables: { fontFamily: "Trebuchet MS, sans-serif", clusterBkg: "#f7f7f7", clusterBorder: "#dddddd", lineColor: "#333333", edgeLabelBackground: "#f3e8ff" }`, on a `#f3e8ff` page with a right-aligned `ZEN DLNA Server - architecture, <date>` footer. Take a full-page screenshot.
     - Keep the `classDef` colours: blue for protocol and delivery, pink for the admin port, amber for the library, green for state.

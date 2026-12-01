@@ -463,11 +463,11 @@
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
-          "DlnaServer.Admin": "[2.0.1129, )",
+          "DlnaServer.Admin": "[2.0.1201, )",
           "DlnaServer.Core": "[1.1.1201, )",
           "DlnaServer.Media": "[1.1.1114, )",
           "DlnaServer.Persistence": "[1.1.1201, )",
-          "DlnaServer.Upnp": "[1.1.1017, )",
+          "DlnaServer.Upnp": "[1.1.1201, )",
           "Microsoft.Extensions.Caching.Memory": "[10.0.15, )",
           "Serilog.AspNetCore": "[10.0.0, )",
           "Serilog.Sinks.File": "[7.0.0, )",

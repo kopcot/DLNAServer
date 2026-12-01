@@ -53,7 +53,11 @@ namespace DlnaServer.Core.Configuration
         /// ~110,000 chars - and <c>StringWriter.ToString()</c> hands back a 220 KB string, 2.6x over the
         /// 85,000-byte threshold, which SoapCore then escapes into the envelope as a second one. That is
         /// ~400 KB of large-object allocation per full page, dead within milliseconds, with nothing
-        /// compacting the LOH. Thirty-two items is ~70 KB, so both strings are gen0.
+        /// compacting the LOH. Thirty-two plain items is ~70 KB, but the cap alone does not keep a page off it:
+        /// each linked subtitle adds a resource and a caption element, and 32 films with two subtitles each
+        /// already pass the threshold. What keeps every page off the large object heap is that neither string
+        /// exists any more - the DIDL is serialised into a pooled buffer and Browse is answered outside SoapCore's
+        /// buffering encoder (ADR 0053) - so the cap now bounds the work per request rather than the heap.
         /// <para>
         /// Nothing on the wire changes shape: renderers page anyway, and <c>RequestedCount=0</c> still
         /// means "the ceiling". A folder simply takes more round trips, each about three times cheaper.
@@ -61,5 +65,16 @@ namespace DlnaServer.Core.Configuration
         /// </remarks>
         [Range(1, 10_000)]
         public int MaxBrowseRequestedCount { get; set; } = 32;
+
+        /// <summary>
+        /// Answer a Browse in front of SoapCore, from pooled buffers, with the bytes SoapCore would send.
+        /// Off hands every ContentDirectory request to SoapCore, as before ADR 0053.
+        /// </summary>
+        /// <remarks>
+        /// The reference had no such path; this switch exists because the answer is a re-implementation of
+        /// SoapCore's envelope, proved byte-identical by capture rather than by a television. Turning it off costs
+        /// the large-object-heap savings on subtitled pages and changes nothing a renderer receives.
+        /// </remarks>
+        public bool AnswerBrowseOutsideSoapCore { get; set; } = true;
     }
 }

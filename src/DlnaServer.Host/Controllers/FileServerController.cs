@@ -387,14 +387,19 @@ namespace DlnaServer.Host.Controllers
         // advertise identical contentFeatures, which two hand-kept copies could not promise.
         private void ApplyDlnaHeaders(MediaFileDeliveryDto file)
         {
-            if (_options.CurrentValue.Compatibility.SendDlnaResponseHeaders)
+            if (!_options.CurrentValue.Compatibility.SendDlnaResponseHeaders)
             {
-                DlnaResponseHeaders.Apply(
-                    Request,
-                    Response,
-                    file.Mime.ToMedia(),
-                    DlnaProtocolInfo.ContentFeaturesFor(file.Mime, file.DlnaProfileName, file.Extension));
+                return;
             }
+
+            var protocolInfo = DlnaProtocolInfo.GetResource(file.Mime, file.DlnaProfileName, file.Extension, out var wasCached);
+
+            if (!wasCached)
+            {
+                LogContentFeaturesNotCached(file.Mime, file.DlnaProfileName, file.Extension, DlnaProtocolInfo.MaxUncataloguedResources);
+            }
+
+            DlnaResponseHeaders.Apply(Request, Response, file.Mime.ToMedia(), protocolInfo.ContentFeatures);
         }
 
         private void ApplyDlnaHeaders(ThumbnailDto thumbnail)

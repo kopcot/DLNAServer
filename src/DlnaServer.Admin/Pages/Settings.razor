@@ -499,6 +499,14 @@
             asks for a 25,000-file library in one go gives up before the answer is ready.
         </Hint>
     </FormField>
+
+    <CheckField Label="Answer folder listings with less memory" @bind-Value="_edited.Compatibility.AnswerBrowseOutsideSoapCore">
+        <Hint>
+            Builds the answer to a television's folder listing in reused memory instead of fresh copies. The
+            television receives exactly the same answer either way; turn it off only if one stops listing
+            folders after an upgrade.
+        </Hint>
+    </CheckField>
 </CollapsiblePanel>
 
 @* The heading matches the name the validator uses for this section, so a refused value names a panel

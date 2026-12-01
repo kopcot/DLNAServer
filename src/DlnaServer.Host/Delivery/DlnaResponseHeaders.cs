@@ -60,7 +60,7 @@ namespace DlnaServer.Host.Delivery
         /// </summary>
         /// <remarks>
         /// <paramref name="contentFeatures"/> comes from
-        /// <see cref="DlnaServer.Upnp.Constants.DlnaProtocolInfo.ContentFeaturesFor"/> or its thumbnail counterpart,
+        /// <see cref="DlnaServer.Upnp.Constants.DlnaProtocolInfo.GetResource"/> or its thumbnail counterpart,
         /// so the header cannot drift from what the same resource advertised in DIDL-Lite.
         /// </remarks>
         public static void Apply(HttpRequest request, HttpResponse response, DlnaMedia media, string contentFeatures)

@@ -24,19 +24,19 @@ namespace DlnaServer.Host.Upnp.Discovery
             EventId = 4,
             Level = LogLevel.Debug,
             Message = "Answered M-SEARCH for '{SearchTarget}' from {RemoteEndPoint} with {ResponseCount} response(s)")]
-        private partial void LogSearchAnswered(string searchTarget, string remoteEndPoint, int responseCount);
+        private partial void LogSearchAnswered(string searchTarget, IPEndPoint remoteEndPoint, int responseCount);
 
         [LoggerMessage(
             EventId = 5,
             Level = LogLevel.Debug,
             Message = "Replying to {RemoteEndPoint} failed ({Reason})")]
-        private partial void LogReplyFailed(string remoteEndPoint, string reason);
+        private partial void LogReplyFailed(IPEndPoint remoteEndPoint, string reason);
 
         [LoggerMessage(
             EventId = 6,
             Level = LogLevel.Error,
             Message = "Handling an M-SEARCH from {RemoteEndPoint} failed; discovery continues")]
-        private partial void LogSearchFailed(string remoteEndPoint, Exception exception);
+        private partial void LogSearchFailed(IPEndPoint remoteEndPoint, Exception exception);
 
         [LoggerMessage(
             EventId = 7,
@@ -57,8 +57,9 @@ namespace DlnaServer.Host.Upnp.Discovery
             EventId = 9,
             Level = LogLevel.Warning,
             Message = "Dropped an M-SEARCH from {RemoteEndPoint}: {MaxConcurrentReplies} replies are "
-                + "already waiting out their MX delay. SSDP is best-effort and a renderer retries.")]
-        private partial void LogSearchDropped(string remoteEndPoint, int maxConcurrentReplies);
+                + "already waiting out their MX delay. SSDP is best-effort and a renderer retries. Further "
+                + "drops are counted and reported once a minute while this lasts.")]
+        private partial void LogSearchDropped(IPEndPoint remoteEndPoint, int maxConcurrentReplies);
 
         // Takes the endpoint, not its text, so a flood from outside allocates nothing while Debug is off.
         [LoggerMessage(
@@ -66,5 +67,37 @@ namespace DlnaServer.Host.Upnp.Discovery
             Level = LogLevel.Debug,
             Message = "Ignored an M-SEARCH from {RemoteEndPoint}: it is not on the local network")]
         private partial void LogSearchFromOutsideIgnored(IPEndPoint remoteEndPoint);
+
+        [LoggerMessage(
+            EventId = 11,
+            Level = LogLevel.Warning,
+            Message = "Dropped {DroppedCount} more M-SEARCH(es) from {SourceCount} source(s) in the last "
+                + "{IntervalSeconds}s: all reply slots were waiting out their MX delay")]
+        private partial void LogSearchesDropped(int droppedCount, int sourceCount, int intervalSeconds);
+
+        [LoggerMessage(
+            EventId = 12,
+            Level = LogLevel.Information,
+            Message = "No M-SEARCH has been dropped for a minute; the next drop is logged on its own again")]
+        private partial void LogSearchesNoLongerDropped();
+
+        // Trace: most of what reaches port 1900 is other devices' NOTIFYs, several a second.
+        [LoggerMessage(
+            EventId = 13,
+            Level = LogLevel.Trace,
+            Message = "Ignored a {Length}-byte SSDP datagram from {RemoteEndPoint}: not an M-SEARCH for ssdp:discover")]
+        private partial void LogNonSearchDatagramIgnored(IPEndPoint remoteEndPoint, int length);
+
+        [LoggerMessage(
+            EventId = 14,
+            Level = LogLevel.Debug,
+            Message = "Ignored an M-SEARCH from {RemoteEndPoint}: it has no ST header, so nothing can match it")]
+        private partial void LogSearchWithoutTargetIgnored(IPEndPoint remoteEndPoint);
+
+        [LoggerMessage(
+            EventId = 15,
+            Level = LogLevel.Debug,
+            Message = "Built the M-SEARCH reply templates for {Address} ({TemplateCount} targets)")]
+        private partial void LogReplyTemplatesBuilt(IPAddress address, int templateCount);
     }
 }

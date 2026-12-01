@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace DlnaServer.Host.Upnp.Discovery
 {
     internal sealed partial class SsdpNotifierHostedService
@@ -28,7 +30,7 @@ namespace DlnaServer.Host.Upnp.Discovery
             EventId = 3,
             Level = LogLevel.Debug,
             Message = "SSDP announcement from {Address} failed ({Reason})")]
-        private partial void LogSendFailed(string address, string reason);
+        private partial void LogSendFailed(IPAddress address, string reason);
 
         [LoggerMessage(
             EventId = 4,
@@ -56,5 +58,50 @@ namespace DlnaServer.Host.Upnp.Discovery
                 + "({Reason}); keeping the last good value of {IntervalSeconds}s so the server stays "
                 + "discoverable while it is fixed")]
         private partial void LogIntervalUnavailable(string reason, double intervalSeconds);
+
+        [LoggerMessage(
+            EventId = 9,
+            Level = LogLevel.Warning,
+            Message = "SSDP announcements from {Address} are failing ({Reason}); the socket is closed and "
+                + "reopened for the next announcement. Logged once until they succeed again.")]
+        private partial void LogSendsFailing(IPAddress address, string reason);
+
+        [LoggerMessage(
+            EventId = 10,
+            Level = LogLevel.Information,
+            Message = "SSDP announcements from {Address} are succeeding again")]
+        private partial void LogSendsRecovered(IPAddress address);
+
+        [LoggerMessage(
+            EventId = 11,
+            Level = LogLevel.Debug,
+            Message = "Reopened the SSDP socket on {Address} after a failed announcement")]
+        private partial void LogSocketReopened(IPAddress address);
+
+        [LoggerMessage(
+            EventId = 12,
+            Level = LogLevel.Debug,
+            Message = "Encoded {DatagramCount} SSDP announcement datagrams for {Address}; they are reused until "
+                + "the interfaces change")]
+        private partial void LogDatagramsEncoded(IPAddress address, int datagramCount);
+
+        [LoggerMessage(
+            EventId = 13,
+            Level = LogLevel.Debug,
+            Message = "Re-reading the network interfaces: {Reason}")]
+        private partial void LogInterfacesReread(string reason);
+
+        [LoggerMessage(
+            EventId = 14,
+            Level = LogLevel.Debug,
+            Message = "A network address changed; the interfaces are re-read before the next announcement")]
+        private partial void LogAddressChangeSignalled();
+
+        [LoggerMessage(
+            EventId = 15,
+            Level = LogLevel.Warning,
+            Message = "Network address-change events are unavailable ({Reason}); the interfaces are re-read "
+                + "every announce interval instead")]
+        private partial void LogAddressEventsUnavailable(string reason);
     }
 }

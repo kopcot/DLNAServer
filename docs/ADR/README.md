@@ -68,5 +68,6 @@ Every standing decision about this server lives here, one file per decision. Thi
 | [0050](0050-restart-releases-the-hot-reload-subscription-by-reflection.md) | A stopped host releases ASP.NET Core's hot-reload subscription by reflection, until .NET 10 | Accepted | 2026-12-01 |
 | [0051](0051-pending-claim-reads-a-partial-index.md) | The pending-processing claim reads a partial index, and the idle poll waits at most 30 seconds | Accepted | 2026-12-01 |
 | [0052](0052-media-requests-read-a-delivery-record.md) | Media requests read a delivery record of their own | Accepted | 2026-12-01 |
+| [0053](0053-browse-answered-outside-soapcore.md) | Browse is answered outside SoapCore, with SoapCore's bytes | Accepted | 2026-12-01 |
 
 0035 is a catalogue rather than a single decision: every CI/CD failure the repository has had, with the run ids, the error, the fix commit and how to keep it from coming back. The decisions it led to are recorded in it and, where they have their own ADR, linked.

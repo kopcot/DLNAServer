@@ -28,6 +28,12 @@ namespace DlnaServer.Host.Delivery.Prefetch
         bool TryEnqueue(MediaCacheRequest request);
 
         /// <summary>
+        /// Adds a file as <see cref="TryEnqueue"/> does, and says why when it does not - a caller adding a
+        /// page of previews stops at the first refusal that every later one would meet too.
+        /// </summary>
+        MediaCacheEnqueueResult Enqueue(MediaCacheRequest request);
+
+        /// <summary>
         /// Releases a path once it has been dealt with, so a later request can add it again.
         /// </summary>
         void Release(string filePath);

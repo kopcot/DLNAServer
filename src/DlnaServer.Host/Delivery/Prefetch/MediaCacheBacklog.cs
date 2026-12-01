@@ -45,6 +45,11 @@ namespace DlnaServer.Host.Delivery.Prefetch
 
         public bool TryEnqueue(MediaCacheRequest request)
         {
+            return Enqueue(request) == MediaCacheEnqueueResult.Queued;
+        }
+
+        public MediaCacheEnqueueResult Enqueue(MediaCacheRequest request)
+        {
             ArgumentException.ThrowIfNullOrWhiteSpace(request.FilePath);
 
             var isThumbnail = request.ContentClass == CachedContentClass.Thumbnail;
@@ -53,7 +58,7 @@ namespace DlnaServer.Host.Delivery.Prefetch
             if (isThumbnail && Interlocked.Increment(ref _waitingThumbnails) > MaxWaitingThumbnails)
             {
                 _ = Interlocked.Decrement(ref _waitingThumbnails);
-                return false;
+                return MediaCacheEnqueueResult.PreviewSlotsFull;
             }
 
             // A renderer issues many range requests for one file, so without this the same file would be
@@ -65,16 +70,16 @@ namespace DlnaServer.Host.Delivery.Prefetch
                     _ = Interlocked.Decrement(ref _waitingThumbnails);
                 }
 
-                return false;
+                return MediaCacheEnqueueResult.AlreadyWaiting;
             }
 
             if (_channel.Writer.TryWrite(request))
             {
-                return true;
+                return MediaCacheEnqueueResult.Queued;
             }
 
             Release(request.FilePath);
-            return false;
+            return MediaCacheEnqueueResult.BacklogFull;
         }
 
         public void Release(string filePath)

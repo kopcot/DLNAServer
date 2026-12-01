@@ -97,6 +97,42 @@ namespace DlnaServer.IntegrationTests
         }
 
         /// <summary>
+        /// Each refusal says why, so a caller warming a page can tell "no room for any preview" from "this
+        /// one is already waiting".
+        /// </summary>
+        [Test]
+        public void Enqueue_EachRefusal_SaysWhy()
+        {
+            // Arrange
+            var previews = new MediaCacheBacklog();
+            var media = new MediaCacheBacklog();
+
+            for (var index = 0; index < 24; index++)
+            {
+                _ = previews.Enqueue(new MediaCacheRequest(Guid.NewGuid(), $"/media/{index}.jpg", CachedContentClass.Thumbnail));
+            }
+
+            for (var index = 0; index < Capacity; index++)
+            {
+                _ = media.Enqueue(new MediaCacheRequest(Guid.NewGuid(), $"/media/film-{index}.mkv"));
+            }
+
+            // Act
+            var extraPreview = previews.Enqueue(new MediaCacheRequest(Guid.NewGuid(), "/media/extra.jpg", CachedContentClass.Thumbnail));
+            var duplicate = previews.Enqueue(new MediaCacheRequest(Guid.NewGuid(), "/media/0.jpg"));
+            var extraFilm = media.Enqueue(new MediaCacheRequest(Guid.NewGuid(), "/media/one-too-many.mkv"));
+            var freshFilm = previews.Enqueue(new MediaCacheRequest(Guid.NewGuid(), "/media/film.mkv"));
+
+            // Assert
+            extraPreview.Should().Be(MediaCacheEnqueueResult.PreviewSlotsFull,
+                "because previews may hold 24 slots, and every one is taken");
+            duplicate.Should().Be(MediaCacheEnqueueResult.AlreadyWaiting, "because that path is waiting already");
+            extraFilm.Should().Be(MediaCacheEnqueueResult.BacklogFull, "because every slot of the backlog is taken");
+            freshFilm.Should().Be(MediaCacheEnqueueResult.Queued,
+                "because a film may still take one of the slots previews leave to media");
+        }
+
+        /// <summary>
         /// A rejected overflow must not leave the path marked as waiting, or that file could never be
         /// cached again for the lifetime of the process.
         /// </summary>

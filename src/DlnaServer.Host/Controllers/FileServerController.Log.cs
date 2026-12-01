@@ -1,3 +1,5 @@
+using DlnaServer.Core.Dlna;
+
 namespace DlnaServer.Host.Controllers
 {
     public sealed partial class FileServerController
@@ -68,5 +70,13 @@ namespace DlnaServer.Host.Controllers
             Level = LogLevel.Debug,
             Message = "Answered a HEAD probe for '{FilePath}' without reading it")]
         private partial void LogProbed(string filePath);
+
+        // Debug: per media response, and only once the cache for profiles outside the catalogue is full.
+        [LoggerMessage(
+            EventId = 10,
+            Level = LogLevel.Debug,
+            Message = "contentFeatures for {Mime} with profile {DlnaProfileName} and extension {Extension} was built "
+                + "for this response only: the cache for profiles outside the catalogue is full at {Limit} entries")]
+        private partial void LogContentFeaturesNotCached(DlnaMime mime, string? dlnaProfileName, string extension, int limit);
     }
 }

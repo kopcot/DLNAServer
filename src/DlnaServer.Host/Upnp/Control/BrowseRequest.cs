@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 
 namespace DlnaServer.Host.Upnp.Control
@@ -13,7 +14,10 @@ namespace DlnaServer.Host.Upnp.Control
     /// <param name="SortDescending">True when the sort criteria asked for descending order.</param>
     /// <param name="SortByDate">True when sorting on <c>dc:date</c> rather than title.</param>
     /// <param name="IncludesAllProperties">True when the filter is <c>*</c> or empty.</param>
-    /// <param name="RequestedProperties">Properties named by the filter, when it is not <c>*</c>.</param>
+    /// <param name="RequestedProperties">
+    /// The optional properties the filter names, when it is not <c>*</c> - the ones
+    /// <see cref="DidlOptionalProperties"/> can leave out; any other name decides nothing and is not kept.
+    /// </param>
     internal sealed record BrowseRequest(
         bool BrowseMetadata,
         int StartingIndex,
@@ -23,6 +27,14 @@ namespace DlnaServer.Host.Upnp.Control
         bool IncludesAllProperties,
         IReadOnlySet<string> RequestedProperties)
     {
+        private static readonly string[] _optionalProperties =
+        [
+            DidlOptionalProperties.DateProperty,
+            DidlOptionalProperties.AlbumArtProperty,
+            DidlOptionalProperties.IconProperty,
+            DidlOptionalProperties.CaptionInfoProperty,
+        ];
+
         /// <summary>
         /// Interprets the raw SOAP arguments.
         /// </summary>
@@ -50,6 +62,7 @@ namespace DlnaServer.Host.Upnp.Control
                 : Math.Min(requestedCount, ceiling);
 
             var (sortByDate, sortDescending) = ParseSort(sortCriteria);
+            var includesAllProperties = IsAllProperties(filter);
 
             return new BrowseRequest(
                 BrowseMetadata: string.Equals(browseFlag, "BrowseMetadata", StringComparison.OrdinalIgnoreCase),
@@ -57,8 +70,10 @@ namespace DlnaServer.Host.Upnp.Control
                 RequestedCount: effectiveCount,
                 SortDescending: sortDescending,
                 SortByDate: sortByDate,
-                IncludesAllProperties: IsAllProperties(filter),
-                RequestedProperties: ParseProperties(filter));
+                IncludesAllProperties: includesAllProperties,
+                RequestedProperties: includesAllProperties
+                    ? FrozenSet<string>.Empty
+                    : ParseProperties(filter!));
         }
 
         /// <summary>
@@ -104,19 +119,47 @@ namespace DlnaServer.Host.Upnp.Control
         private static bool IsAllProperties(string? filter)
         {
             return string.IsNullOrWhiteSpace(filter)
-                || filter.Trim() == "*";
+                || filter.AsSpan().Trim() is "*";
         }
 
-        private static HashSet<string> ParseProperties(string? filter)
+        // Split by hand, as Split with RemoveEmptyEntries and TrimEntries would, without the array between. Only the
+        // properties a filter can leave out are kept, as their own constants: the filter is the renderer's, and
+        // keeping whatever it named let a long list of names, or a run of commas, reach the large object heap.
+        private static HashSet<string> ParseProperties(string filter)
         {
-            if (IsAllProperties(filter))
+            var remaining = filter.AsSpan();
+            var properties = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            while (true)
             {
-                return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var comma = remaining.IndexOf(',');
+                var property = (comma < 0 ? remaining : remaining[..comma]).Trim();
+
+                if (OptionalPropertyNamed(property) is { } name)
+                {
+                    _ = properties.Add(name);
+                }
+
+                if (comma < 0)
+                {
+                    return properties;
+                }
+
+                remaining = remaining[(comma + 1)..];
+            }
+        }
+
+        private static string? OptionalPropertyNamed(ReadOnlySpan<char> property)
+        {
+            foreach (var name in _optionalProperties)
+            {
+                if (property.Equals(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return name;
+                }
             }
 
-            var properties = filter!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-            return new HashSet<string>(properties, StringComparer.OrdinalIgnoreCase);
+            return null;
         }
 
         /// <summary>

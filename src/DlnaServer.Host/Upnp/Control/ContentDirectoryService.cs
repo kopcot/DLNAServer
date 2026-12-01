@@ -32,6 +32,10 @@ namespace DlnaServer.Host.Upnp.Control
         private readonly IOptionsMonitor<DlnaOptions> _options;
         private readonly ILogger<ContentDirectoryService> _logger;
 
+        // DidlMapper is static, so its lines would otherwise be filed under this service's category. Kept as the
+        // factory: the logging source generator allows a single logger field per class.
+        private readonly ILoggerFactory _loggerFactory;
+
         private static readonly IReadOnlyDictionary<Guid, IReadOnlyList<SubtitleFileDto>> _noSubtitles =
             new Dictionary<Guid, IReadOnlyList<SubtitleFileDto>>();
 
@@ -43,8 +47,10 @@ namespace DlnaServer.Host.Upnp.Control
             IUpnpDeviceRegistry devices,
             IMediaCacheBacklog backlog,
             IOptionsMonitor<DlnaOptions> options,
-            ILogger<ContentDirectoryService> logger)
+            ILoggerFactory loggerFactory)
         {
+            ArgumentNullException.ThrowIfNull(loggerFactory);
+
             _directories = directories;
             _files = files;
             _subtitles = subtitles;
@@ -52,7 +58,8 @@ namespace DlnaServer.Host.Upnp.Control
             _devices = devices;
             _backlog = backlog;
             _options = options;
-            _logger = logger;
+            _logger = loggerFactory.CreateLogger<ContentDirectoryService>();
+            _loggerFactory = loggerFactory;
         }
 
         public async Task<BrowseResponse> Browse(
@@ -146,8 +153,8 @@ namespace DlnaServer.Host.Upnp.Control
                 return await BrowseMetadataAsync(isRoot, publicId, endpoint, cancellationToken);
             }
 
-            List<MediaDirectoryDto> pagedContainers;
-            List<MediaFileBrowseDto> pagedFiles;
+            IReadOnlyList<MediaDirectoryDto> pagedContainers;
+            IReadOnlyList<MediaFileBrowseDto> pagedFiles;
             uint totalMatches;
 
             if (isRoot)
@@ -174,43 +181,46 @@ namespace DlnaServer.Host.Upnp.Control
                 // A folder is unbounded, so its page is cut by the database. Reading the whole folder to
                 // return at most MaxBrowseRequestedCount cost a 5,000-file directory 5,000 DTOs per
                 // request, sorted twice, with the backing array crossing the large object heap.
-                var containerCount = await _directories.CountChildrenAsync(
+                //
+                // Containers come first and files continue the same list. The containers' page is read
+                // first, from the requested start: a page shorter than asked for tells their count, and
+                // only when it cannot is the count run.
+                pagedContainers = await _directories.GetChildrenPageAsync(
                     publicId,
+                    options.StartingIndex,
+                    options.RequestedCount,
+                    options.SortByDate,
+                    options.SortDescending,
                     cancellationToken);
-                var fileCount = await _files.CountByDirectoryAsync(
+
+                var derivedContainerCount = CountFromPage(options.StartingIndex, options.RequestedCount, pagedContainers.Count);
+                var containerCount = derivedContainerCount
+                    ?? await _directories.CountChildrenAsync(publicId, cancellationToken);
+
+                // The window continues into the files exactly as the in-memory Paginate splits it.
+                var fileSkip = Math.Max(options.StartingIndex - containerCount, 0);
+                var fileTake = options.RequestedCount - pagedContainers.Count;
+
+                pagedFiles = await _files.GetBrowseByDirectoryPageAsync(
                     publicId,
+                    fileSkip,
+                    fileTake,
+                    options.SortByDate,
+                    options.SortDescending,
                     cancellationToken);
+
+                var derivedFileCount = CountFromPage(fileSkip, fileTake, pagedFiles.Count);
+                var fileCount = derivedFileCount
+                    ?? await _files.CountByDirectoryAsync(publicId, cancellationToken);
+
+                LogFolderCountsResolved(
+                    publicId,
+                    containerCount,
+                    derivedContainerCount is null,
+                    fileCount,
+                    derivedFileCount is null);
 
                 totalMatches = (uint)(containerCount + fileCount);
-
-                // Containers come first and files continue the same list, so the requested window has to
-                // be split across the boundary exactly as the in-memory Paginate did.
-                var containerSkip = Math.Min(options.StartingIndex, containerCount);
-                var containerTake = Math.Min(options.RequestedCount, containerCount - containerSkip);
-                var fileSkip = Math.Max(options.StartingIndex - containerCount, 0);
-                var fileTake = options.RequestedCount - containerTake;
-
-                pagedContainers =
-                [
-                    .. await _directories.GetChildrenPageAsync(
-                        publicId,
-                        containerSkip,
-                        containerTake,
-                        options.SortByDate,
-                        options.SortDescending,
-                        cancellationToken),
-                ];
-
-                pagedFiles =
-                [
-                    .. await _files.GetBrowseByDirectoryPageAsync(
-                        publicId,
-                        fileSkip,
-                        fileTake,
-                        options.SortByDate,
-                        options.SortDescending,
-                        cancellationToken),
-                ];
             }
 
             // Every child of a BrowseDirectChildren listing declares the browsed container as its parent,
@@ -230,19 +240,37 @@ namespace DlnaServer.Host.Upnp.Control
             // read logs an error, and one page is one decision about which subtitle types are offered.
             var current = _options.CurrentValue;
 
+            // What the filter leaves out is never built, rather than built and dropped.
+            var properties = DidlOptionalProperties.For(options);
+            var mappedContainers = new DidlContainer[pagedContainers.Count];
+            var items = new DidlItem[pagedFiles.Count];
+            var mapperLogger = CreateMapperLogger();
+
+            for (var index = 0; index < mappedContainers.Length; index++)
+            {
+                mappedContainers[index] = DidlMapper.MapContainer(pagedContainers[index], endpoint, listingParentId, properties);
+            }
+
+            for (var index = 0; index < items.Length; index++)
+            {
+                var file = pagedFiles[index];
+
+                items[index] = DidlMapper.MapItem(
+                    file,
+                    endpoint,
+                    listingParentId,
+                    SubtitlesOf(subtitles, file, current),
+                    properties,
+                    mapperLogger);
+            }
+
             var document = new DidlDocument
             {
-                Containers = pagedContainers
-                    .Select(c => DidlMapper.MapContainer(c, endpoint, listingParentId))
-                    .ToArray(),
-                Items = pagedFiles
-                    .Select(f => DidlMapper.MapItem(f, endpoint, listingParentId, SubtitlesOf(subtitles, f, current)))
-                    .ToArray(),
+                Containers = mappedContainers,
+                Items = items,
             };
 
-            ApplyFilter(document, options);
-
-            WarmPreviews(pagedFiles, current, _backlog);
+            WarmPreviews(pagedFiles, current, _backlog, _logger);
 
             return new BrowseResponse
             {
@@ -286,7 +314,7 @@ namespace DlnaServer.Host.Upnp.Control
             {
                 // Describing the object itself, so it declares the container it really belongs to.
                 document.Containers =
-                    [DidlMapper.MapContainer(directory, endpoint, DidlMapper.ParentIdOf(directory))];
+                    [DidlMapper.MapContainer(directory, endpoint, DidlMapper.ParentIdOf(directory), DidlOptionalProperties.All)];
             }
             else if (await _files.GetBrowseByPublicIdAsync(publicId, cancellationToken) is { } file)
             {
@@ -298,7 +326,9 @@ namespace DlnaServer.Host.Upnp.Control
                         file,
                         endpoint,
                         DidlMapper.ParentIdOf(file),
-                        SubtitlesOf(subtitles, file, _options.CurrentValue)),
+                        SubtitlesOf(subtitles, file, _options.CurrentValue),
+                        DidlOptionalProperties.All,
+                        CreateMapperLogger()),
                 ];
             }
 
@@ -422,15 +452,18 @@ namespace DlnaServer.Host.Upnp.Control
         internal static void WarmPreviews(
             IReadOnlyList<MediaFileBrowseDto> files,
             DlnaOptions options,
-            IMediaCacheBacklog backlog)
+            IMediaCacheBacklog backlog,
+            ILogger logger)
         {
             if (!options.FileCache.WarmPreviewsOnBrowse)
             {
                 return;
             }
 
-            foreach (var file in files)
+            for (var index = 0; index < files.Count; index++)
             {
+                var file = files[index];
+
                 if (file.ThumbnailPublicId is not { } thumbnailPublicId)
                 {
                     continue;
@@ -438,7 +471,7 @@ namespace DlnaServer.Host.Upnp.Control
 
                 // The preview's own identifier, not the media file's: the drain reads the image the
                 // database holds by it, and only falls back to the file beside the media.
-                _ = backlog.TryEnqueue(new MediaCacheRequest(
+                var result = backlog.Enqueue(new MediaCacheRequest(
                     thumbnailPublicId,
                     ThumbnailPath.Resolve(
                         file.PublicId,
@@ -447,7 +480,31 @@ namespace DlnaServer.Host.Upnp.Control
                         options,
                         ThumbnailPath.DefaultExtension),
                     CachedContentClass.Thumbnail));
+
+                // A full backlog refuses every later preview too, so building their requests is waste; a
+                // preview already waiting says nothing about the next one.
+                if (result is MediaCacheEnqueueResult.PreviewSlotsFull or MediaCacheEnqueueResult.BacklogFull)
+                {
+                    LogPreviewWarmingStopped(logger, result, index + 1, files.Count);
+                    return;
+                }
             }
+        }
+
+        /// <summary>
+        /// A folder's count of containers or of files, when its page says what it is.
+        /// </summary>
+        /// <remarks>
+        /// A page shorter than asked for ends the list, so the count is where it started plus what it holds -
+        /// unless it is empty past the start, which says only that the list ends somewhere before. Then, and
+        /// when nothing was asked for or the page came back full, the count has to be run.
+        /// </remarks>
+        /// <returns>The count, or null when only running it can tell.</returns>
+        internal static int? CountFromPage(int skip, int take, int returned)
+        {
+            return returned < take && (skip == 0 || returned > 0)
+                ? skip + returned
+                : null;
         }
 
         /// <summary>
@@ -484,65 +541,6 @@ namespace DlnaServer.Host.Upnp.Control
         }
 
         /// <summary>
-        /// Drops optional properties the caller did not ask for.
-        /// </summary>
-        /// <remarks>
-        /// The required identifiers, class and title are always emitted; a response without them is not
-        /// usable. Only the extras a filter can legitimately exclude are removed.
-        /// </remarks>
-        private static void ApplyFilter(DidlDocument document, BrowseRequest options)
-        {
-            // Hoisted: these four are loop-invariant - BrowseRequest is not mutated here and Includes is
-            // a pure query - so evaluating them per DIDL object meant 4N filter searches on the Browse
-            // hot path where 3 do.
-            if (options.IncludesAllProperties)
-            {
-                return;
-            }
-
-            var wantsAlbumArt = options.Includes("upnp:albumArtURI");
-            var wantsIcon = options.Includes("upnp:icon");
-            var wantsDate = options.Includes("dc:date");
-            var wantsCaptionInfo = options.Includes("sec:CaptionInfoEx");
-
-            foreach (var item in document.Items)
-            {
-                if (!wantsCaptionInfo)
-                {
-                    item.CaptionInfo = null;
-                }
-
-                if (!wantsAlbumArt)
-                {
-                    item.AlbumArtUri = null;
-                }
-
-                if (!wantsIcon)
-                {
-                    item.Icon = null;
-                }
-
-                if (!wantsDate)
-                {
-                    item.Date = null;
-                }
-            }
-
-            foreach (var container in document.Containers)
-            {
-                if (!wantsAlbumArt)
-                {
-                    container.AlbumArtUri = null;
-                }
-
-                if (!wantsIcon)
-                {
-                    container.Icon = null;
-                }
-            }
-        }
-
-        /// <summary>
         /// The endpoint that resource URLs are built against - see <see cref="DidlMapper.ResolveEndpoint"/>.
         /// </summary>
         private string ResolveEndpoint()
@@ -551,6 +549,11 @@ namespace DlnaServer.Host.Upnp.Control
                 _devices,
                 _httpContext.HttpContext?.Connection,
                 _options.CurrentValue.Server.Port);
+        }
+
+        private ILogger CreateMapperLogger()
+        {
+            return _loggerFactory.CreateLogger(typeof(DidlMapper));
         }
     }
 }

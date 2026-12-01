@@ -21,6 +21,7 @@ flowchart TB
     subgraph Protocol["Media port - UPnP, SOAP and HTTP"]
         SsdpListener["SSDP listener"]
         SsdpNotifier["SSDP notifier"]
+        BrowseSoap["BrowseSoapMiddleware<br/>Browse outside SoapCore"]
         ContentDirectory["ContentDirectory"]
         ConnectionManager["ConnectionManager"]
         AvTransport["AVTransport (accepts and logs)"]
@@ -64,7 +65,8 @@ flowchart TB
 
     Renderer -- "M-SEARCH" --> SsdpListener
     SsdpNotifier -- "NOTIFY" --> Renderer
-    Renderer -- "Browse, Search" --> ContentDirectory
+    Renderer -- "Browse" --> BrowseSoap
+    Renderer -- "other ContentDirectory actions" --> ContentDirectory
     Renderer -- "GetProtocolInfo" --> ConnectionManager
     Renderer -- "SetAVTransportURI" --> AvTransport
     Renderer -- "SUBSCRIBE" --> Events
@@ -75,6 +77,7 @@ flowchart TB
     Admin -- "scripts" --> Manage
     Admin -- "previews" --> AdminMedia
 
+    BrowseSoap -- "calls Browse, hands the rest to SoapCore" --> ContentDirectory
     ContentDirectory -- "reads the index" --> Repositories
     Events -- "keeps subscriptions" --> Subscriptions
     FileServer -- "looks up the file" --> Repositories
@@ -125,7 +128,7 @@ flowchart TB
     classDef state fill:#dcfce7,stroke:#16a34a,color:#14532d
     classDef disc fill:#ffe8b3,stroke:#e08e00,color:#6b4200
     class Renderer,Admin actor
-    class SsdpListener,SsdpNotifier,ContentDirectory,ConnectionManager,AvTransport,Events,FileServer,Manage,Resolver,Cache,CacheFill protocol
+    class SsdpListener,SsdpNotifier,BrowseSoap,ContentDirectory,ConnectionManager,AvTransport,Events,FileServer,Manage,Resolver,Cache,CacheFill protocol
     class AdminUi,Upload,AdminMedia admin
     class Watcher,Indexer,Scanner,Processing,Processor library
     class Repositories,Db,Initializer,Ready,ScanSignal,ResetSignal,Override,Subscriptions state

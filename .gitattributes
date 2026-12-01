@@ -89,6 +89,9 @@ Caddyfile       text eol=lf
 *.xml           text eol=lf
 *.md            text eol=lf
 
+# Wire captures: recorded on Windows and Linux alike, compared as LF; a CRLF checkout would only be undone again.
+tests/DlnaServer.IntegrationTests/WireCaptures/**/*.txt text eol=lf
+
 # Windows PowerShell 5.1 tooling stays CRLF.
 *.ps1           text eol=crlf
 

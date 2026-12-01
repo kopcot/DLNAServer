@@ -1,4 +1,5 @@
 using DlnaServer.Core.Configuration;
+using DlnaServer.Host.Upnp;
 using DlnaServer.Upnp.Description;
 using DlnaServer.Upnp.Ssdp;
 using Microsoft.AspNetCore.Mvc;
@@ -23,11 +24,16 @@ namespace DlnaServer.Host.Controllers
 
         private readonly IUpnpDeviceRegistry _devices;
         private readonly IOptionsMonitor<DlnaOptions> _options;
+        private readonly DeviceDescriptionCache _descriptions;
 
-        public MediaController(IUpnpDeviceRegistry devices, IOptionsMonitor<DlnaOptions> options)
+        public MediaController(
+            IUpnpDeviceRegistry devices,
+            IOptionsMonitor<DlnaOptions> options,
+            DeviceDescriptionCache descriptions)
         {
             _devices = devices;
             _options = options;
+            _descriptions = descriptions;
         }
 
         /// <summary>
@@ -54,7 +60,7 @@ namespace DlnaServer.Host.Controllers
             var identity = ResolveIdentity(uuid);
             var server = _options.CurrentValue.Server;
 
-            var xml = DeviceDescriptionBuilder.Build(new DeviceDescription(
+            var xml = _descriptions.Get(new DeviceDescription(
                 identity.DeviceId,
                 server.FriendlyName,
                 server.ManufacturerName,

@@ -2,6 +2,7 @@ using DlnaServer.Core.Contracts;
 using DlnaServer.Core.Dlna;
 using DlnaServer.Core.Subtitles;
 using DlnaServer.Host.Upnp.Control;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DlnaServer.IntegrationTests
 {
@@ -30,7 +31,13 @@ namespace DlnaServer.IntegrationTests
             var file = CreateFile(directoryPublicId: _directoryId);
 
             // Act
-            var item = DidlMapper.MapItem(file, Endpoint, DidlMapper.RootObjectId, subtitles: []);
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: DidlMapper.RootObjectId,
+                subtitles: [],
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
 
             // Assert
             item.ParentId.Should().Be("0",
@@ -47,7 +54,13 @@ namespace DlnaServer.IntegrationTests
             var srt = CreateSubtitle(file, "Subs/film.cz.srt");
 
             // Act
-            var item = DidlMapper.MapItem(file, Endpoint, _directoryId.ToString(), subtitles: [vtt, srt]);
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: [vtt, srt],
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
 
             // Assert
             item.Resources.Should().HaveCount(3, "because each linked subtitle is a resource of its own after the media");
@@ -103,7 +116,13 @@ namespace DlnaServer.IntegrationTests
                 .ToArray();
 
             // Act
-            var item = DidlMapper.MapItem(file, Endpoint, _directoryId.ToString(), subtitles: subtitles);
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: subtitles,
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
 
             // Assert
             item.Resources.Should().HaveCount(9,
@@ -117,7 +136,13 @@ namespace DlnaServer.IntegrationTests
             var file = CreateFile(directoryPublicId: _directoryId);
 
             // Act
-            var item = DidlMapper.MapItem(file, Endpoint, _directoryId.ToString(), subtitles: []);
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: [],
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
 
             // Assert
             item.Resources.Should().ContainSingle("because an item with no subtitles is exactly what it was before");
@@ -131,7 +156,13 @@ namespace DlnaServer.IntegrationTests
             var file = CreateFile(directoryPublicId: _directoryId);
 
             // Act
-            var item = DidlMapper.MapItem(file, Endpoint, _directoryId.ToString(), subtitles: []);
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: [],
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
 
             // Assert
             item.ParentId.Should().Be(_directoryId.ToString(),
@@ -184,7 +215,11 @@ namespace DlnaServer.IntegrationTests
             };
 
             // Act
-            var container = DidlMapper.MapContainer(directory, Endpoint, DidlMapper.RootObjectId);
+            var container = DidlMapper.MapContainer(
+                directory: directory,
+                endpoint: Endpoint,
+                parentId: DidlMapper.RootObjectId,
+                properties: DidlOptionalProperties.All);
 
             // Assert
             container.ParentId.Should().Be("0", "because a source folder is listed as a child of the root");
@@ -214,7 +249,13 @@ namespace DlnaServer.IntegrationTests
             };
 
             // Act
-            var item = DidlMapper.MapItem(file, Endpoint, _directoryId.ToString(), subtitles: []);
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: [],
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
             var resource = item.Resources[0];
 
             // Assert
@@ -244,7 +285,13 @@ namespace DlnaServer.IntegrationTests
             };
 
             // Act
-            var item = DidlMapper.MapItem(file, Endpoint, _directoryId.ToString(), subtitles: []);
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: [],
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
             var resource = item.Resources[0];
 
             // Assert
@@ -274,7 +321,13 @@ namespace DlnaServer.IntegrationTests
             };
 
             // Act
-            var item = DidlMapper.MapItem(file, Endpoint, _directoryId.ToString(), subtitles: []);
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: [],
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
             var resource = item.Resources[0];
 
             // Assert
@@ -293,7 +346,13 @@ namespace DlnaServer.IntegrationTests
             var file = CreateFile(directoryPublicId: _directoryId);
 
             // Act
-            var item = DidlMapper.MapItem(file, Endpoint, _directoryId.ToString(), subtitles: []);
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: [],
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
             var resource = item.Resources[0];
 
             // Assert
@@ -314,7 +373,13 @@ namespace DlnaServer.IntegrationTests
             var file = CreateFile(directoryPublicId: _directoryId) with { Width = 1920 };
 
             // Act
-            var item = DidlMapper.MapItem(file, Endpoint, _directoryId.ToString(), subtitles: []);
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: [],
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
 
             // Assert
             item.Resources[0].Resolution.Should().BeNull(
@@ -334,7 +399,13 @@ namespace DlnaServer.IntegrationTests
             var file = CreateFile(directoryPublicId: _directoryId) with { Title = "Ep01" };
 
             // Act
-            var item = DidlMapper.MapItem(file, Endpoint, DidlMapper.RootObjectId, subtitles: []);
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: DidlMapper.RootObjectId,
+                subtitles: [],
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
 
             // Assert
             item.Title.Should().Be("Ep01",
@@ -349,7 +420,11 @@ namespace DlnaServer.IntegrationTests
             var directory = CreateDirectory() with { Name = "Films" };
 
             // Act
-            var container = DidlMapper.MapContainer(directory, Endpoint, DidlMapper.RootObjectId);
+            var container = DidlMapper.MapContainer(
+                directory: directory,
+                endpoint: Endpoint,
+                parentId: DidlMapper.RootObjectId,
+                properties: DidlOptionalProperties.All);
 
             // Assert
             container.Title.Should().Be("Films",
@@ -364,7 +439,13 @@ namespace DlnaServer.IntegrationTests
             var file = CreateFile(directoryPublicId: _directoryId) with { Title = "Party \U0001F389" };
 
             // Act
-            var item = DidlMapper.MapItem(file, Endpoint, DidlMapper.RootObjectId, subtitles: []);
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: DidlMapper.RootObjectId,
+                subtitles: [],
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
 
             // Assert
             item.Title.Should().Be("Party \U0001F389",
@@ -378,11 +459,214 @@ namespace DlnaServer.IntegrationTests
             var file = CreateFile(directoryPublicId: _directoryId);
 
             // Act
-            var item = DidlMapper.MapItem(file, Endpoint, DidlMapper.RootObjectId, subtitles: []);
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: DidlMapper.RootObjectId,
+                subtitles: [],
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
 
             // Assert
             item.Title.Should().BeSameAs(file.Title,
                 "because the common case must cost one scan and no allocation");
+        }
+
+        /// <summary>
+        /// A filter that asks for none of the optional properties gets none of them, and keeps everything else.
+        /// </summary>
+        [Test]
+        public void MapItem_WithNoOptionalPropertyAskedFor_BuildsNoneOfThem()
+        {
+            // Arrange
+            var file = CreateFile(directoryPublicId: _directoryId) with { ThumbnailPublicId = Guid.NewGuid() };
+            var srt = CreateSubtitle(file, "film.en.srt");
+
+            // Act
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: [srt],
+                properties: new DidlOptionalProperties(Date: false, AlbumArt: false, Icon: false, CaptionInfo: false),
+                logger: NullLogger.Instance);
+
+            // Assert
+            item.Date.Should().BeNull("because dc:date was not asked for");
+            item.AlbumArtUri.Should().BeNull("because upnp:albumArtURI was not asked for");
+            item.Icon.Should().BeNull("because upnp:icon was not asked for");
+            item.CaptionInfo.Should().BeNull("because sec:CaptionInfoEx was not asked for");
+            item.ThumbnailResource.Should().NotBeNull("because the preview res is not one of the properties a filter drops");
+            item.Resources.Should().HaveCount(2, "because the subtitle res is not one of them either");
+        }
+
+        /// <summary>
+        /// Each optional property asked for alone is built alone.
+        /// </summary>
+        [Test]
+        public void MapItem_WithEachOptionalPropertyAskedForAlone_BuildsOnlyThatOne()
+        {
+            // Arrange
+            var file = CreateFile(directoryPublicId: _directoryId) with { ThumbnailPublicId = Guid.NewGuid() };
+            IReadOnlyList<SubtitleFileDto> subtitles = [CreateSubtitle(file, "film.en.srt")];
+
+            // Act
+            var date = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: subtitles,
+                properties: new DidlOptionalProperties(Date: true, AlbumArt: false, Icon: false, CaptionInfo: false),
+                logger: NullLogger.Instance);
+            var albumArt = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: subtitles,
+                properties: new DidlOptionalProperties(Date: false, AlbumArt: true, Icon: false, CaptionInfo: false),
+                logger: NullLogger.Instance);
+            var icon = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: subtitles,
+                properties: new DidlOptionalProperties(Date: false, AlbumArt: false, Icon: true, CaptionInfo: false),
+                logger: NullLogger.Instance);
+            var caption = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: subtitles,
+                properties: new DidlOptionalProperties(Date: false, AlbumArt: false, Icon: false, CaptionInfo: true),
+                logger: NullLogger.Instance);
+
+            // Assert
+            var built = new[]
+            {
+                $"{date.Date}|{date.AlbumArtUri}|{date.Icon}|{date.CaptionInfo?.Url}",
+                $"{albumArt.Date}|{albumArt.AlbumArtUri}|{albumArt.Icon}|{albumArt.CaptionInfo?.Url}",
+                $"{icon.Date}|{icon.AlbumArtUri}|{icon.Icon}|{icon.CaptionInfo?.Url}",
+                $"{caption.Date}|{caption.AlbumArtUri}|{caption.Icon}|{caption.CaptionInfo?.Url}",
+            };
+            var preview = date.ThumbnailResource!.Url;
+
+            built.Should().Equal(
+                [
+                    "2026-01-01T00:00:00.0000000Z|||",
+                    $"|{preview}||",
+                    $"||{preview}|",
+                    $"|||{caption.Resources[1].Url}",
+                ],
+                "because each mapping builds exactly the one optional property it was asked for");
+        }
+
+        [Test]
+        public void MapContainer_WithNoOptionalPropertyAskedFor_HasNoArtOrIcon()
+        {
+            // Arrange
+            var directory = CreateDirectory();
+
+            // Act
+            var container = DidlMapper.MapContainer(
+                directory: directory,
+                endpoint: Endpoint,
+                parentId: DidlMapper.RootObjectId,
+                properties: new DidlOptionalProperties(Date: true, AlbumArt: false, Icon: false, CaptionInfo: true));
+
+            // Assert
+            container.AlbumArtUri.Should().BeNull("because upnp:albumArtURI was not asked for");
+            container.Icon.Should().BeNull("because upnp:icon was not asked for");
+        }
+
+        /// <summary>
+        /// The folder icon is one URL for both properties, built when either is asked for - each on its own included.
+        /// </summary>
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void MapContainer_WithArtOrIconAskedForAlone_SetsOnlyThatOne(bool albumArt, bool icon)
+        {
+            // Arrange
+            var directory = CreateDirectory();
+            var folderIcon = $"http://{Endpoint}/icon/folder.jpg";
+
+            // Act
+            var container = DidlMapper.MapContainer(
+                directory: directory,
+                endpoint: Endpoint,
+                parentId: DidlMapper.RootObjectId,
+                properties: new DidlOptionalProperties(Date: false, AlbumArt: albumArt, Icon: icon, CaptionInfo: false));
+
+            // Assert
+            var expectedArt = albumArt
+                ? folderIcon
+                : null;
+            var expectedIcon = icon
+                ? folderIcon
+                : null;
+            container.AlbumArtUri.Should().Be(expectedArt,
+                "because upnp:albumArtURI carries the folder icon exactly when it is asked for");
+            container.Icon.Should().Be(expectedIcon,
+                "because upnp:icon carries the folder icon exactly when it is asked for, album art or not");
+        }
+
+        /// <summary>
+        /// The caption a Samsung reads is chosen from every subtitle, so it can be one the eight resources left
+        /// out - and it still carries its own URL.
+        /// </summary>
+        [Test]
+        public void MapItem_ACaptionPastTheResourceCap_StillCarriesItsOwnUrl()
+        {
+            // Arrange
+            var file = CreateFile(directoryPublicId: _directoryId);
+            var subtitles = Enumerable.Range(0, 9)
+                .Select(i => CreateSubtitle(file, $"film.{i}.vtt"))
+                .Append(CreateSubtitle(file, "film.en.SRT"))
+                .ToArray();
+
+            // Act
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: subtitles,
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
+
+            // Assert
+            item.Resources.Should().HaveCount(9, "because eight subtitles are offered as resources and no more");
+            item.CaptionInfo.Should().NotBeNull("because an SRT is preferred even when it is not among the eight");
+            item.CaptionInfo!.Type.Should().Be("srt", "because the type is the extension, lower-cased");
+            item.CaptionInfo.Url.Should().Be($"http://{Endpoint}/fileserver/subtitle/{subtitles[^1].PublicId}.srt",
+                "because the URL ends in the subtitle's own extension, lower-cased");
+            item.Resources.Select(static resource => resource.Url).Should().NotContain(item.CaptionInfo.Url,
+                "because the caption here is not one of the resources");
+        }
+
+        /// <summary>
+        /// A caption that is among the resources is the same URL as its resource, upper-case extension and all.
+        /// </summary>
+        [Test]
+        public void MapItem_ACaptionAmongTheResources_SharesItsResourceUrl()
+        {
+            // Arrange
+            var file = CreateFile(directoryPublicId: _directoryId);
+            var vtt = CreateSubtitle(file, "film.fr.vtt");
+            var srt = CreateSubtitle(file, "film.EN.SRT");
+
+            // Act
+            var item = DidlMapper.MapItem(
+                file: file,
+                endpoint: Endpoint,
+                parentId: _directoryId.ToString(),
+                subtitles: [vtt, srt],
+                properties: DidlOptionalProperties.All,
+                logger: NullLogger.Instance);
+
+            // Assert
+            item.CaptionInfo!.Url.Should().Be(item.Resources[2].Url, "because the SRT is both a resource and the caption");
+            item.CaptionInfo.Url.Should().Be(DidlMapper.SubtitleUrl(Endpoint, srt),
+                "because the URL is the one the CaptionInfo.sec header gives for the same subtitle");
+            item.CaptionInfo.Url.Should().EndWith($"{srt.PublicId}.srt", "because the extension is lower-cased");
         }
 
         private static SubtitleFileDto CreateSubtitle(MediaFileBrowseDto file, string relativePath)

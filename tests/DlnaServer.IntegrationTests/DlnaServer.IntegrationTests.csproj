@@ -40,4 +40,10 @@
     <Content Include="GoldenFiles/**/*.xml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- Recorded from this server's own output, not the reference's: pins a television's bytes across a rework.
+       See ContentDirectoryWireCaptureTest and ContentDirectoryBrowseTest. -->
+  <ItemGroup>
+    <Content Include="WireCaptures/**/*.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

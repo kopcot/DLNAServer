@@ -1,7 +1,6 @@
+using System.Buffers;
 using System.Net;
 using System.Net.Sockets;
-using System.Globalization;
-using System.Text;
 using DlnaServer.Core.Configuration;
 using DlnaServer.Upnp.Ssdp;
 using Microsoft.Extensions.Options;
@@ -17,9 +16,6 @@ namespace DlnaServer.Host.Upnp.Discovery
     /// </remarks>
     internal sealed partial class SsdpListenerHostedService : BackgroundService
     {
-        private const string SearchMethod = "M-SEARCH";
-        private const string DiscoverHeader = "\"ssdp:discover\"";
-
         // Back off, rather than give up, once failures stop looking like one stray datagram.
         private const int MaxConsecutiveReceiveFailures = 10;
 
@@ -38,6 +34,12 @@ namespace DlnaServer.Host.Upnp.Discovery
         private const int MaxSearchDelaySeconds = 5;
         private const int DefaultSearchDelaySeconds = 1;
 
+        // A flood logs its first drop, then one count per this interval while it lasts.
+        private static readonly TimeSpan _dropReportInterval = TimeSpan.FromMinutes(1);
+
+        // Distinct sources counted per report; a spoofed flood must not grow the set without bound.
+        private const int MaxTrackedDropSources = 1024;
+
         // SIO_UDP_CONNRESET. Windows-only ioctl that stops a previous send's ICMP port-unreachable from
         // surfacing as an error on the next receive; Linux neither raises that nor supports the call.
         private const int SioUdpConnectionReset = -1_744_830_452;
@@ -52,6 +54,15 @@ namespace DlnaServer.Host.Upnp.Discovery
         // after the host disposes this service, and a disposed semaphore throws there. It holds no
         // kernel handle unless AvailableWaitHandle is read, which nothing here does.
         private readonly SemaphoreSlim _replySlots = new(MaxConcurrentReplies, MaxConcurrentReplies);
+
+        // Drop accounting. Touched only by the receive loop, which is the one caller of Admit.
+        private readonly HashSet<IPAddress> _dropSources = [];
+        private bool _isDropping;
+        private long _dropReportStartedAt;
+        private int _droppedSinceReport;
+
+        // Replaced wholesale, never mutated, so concurrent replies read either the old set or the new one.
+        private volatile SsdpSearchReplyTemplates? _replyTemplates;
 
         public SsdpListenerHostedService(
             IUpnpDeviceRegistry devices,
@@ -131,13 +142,18 @@ namespace DlnaServer.Host.Upnp.Discovery
                         continue;
                     }
 
+                    if (Admit(received) is not { } request)
+                    {
+                        continue;
+                    }
+
                     // Deliberately NOT awaited. HandleAsync honours MX by sleeping up to five seconds
                     // before replying, and awaiting it here serialised that wait into the receive loop:
                     // the socket stopped being read while one search slept, so two televisions booting
                     // together already lost - the second reply went out past its own MX window and that
                     // renderer concluded there was no server. A device sending M-SEARCH in a loop could
                     // hold discovery down entirely. Faults are observed inside HandleSafeAsync.
-                    _ = HandleSafeAsync(client, received, stoppingToken);
+                    _ = HandleSafeAsync(client, received, request, stoppingToken);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -147,27 +163,101 @@ namespace DlnaServer.Host.Upnp.Discovery
         }
 
         /// <summary>
+        /// Decides on the receive loop whether a datagram gets a reply, and takes its reply slot if so.
+        /// </summary>
+        /// <remarks>
+        /// Classification runs before the slot is taken, so a NOTIFY - most of what arrives on 1900 - never
+        /// competes with a search for one. A non-null result holds a slot, which
+        /// <see cref="HandleSafeAsync"/> releases. Called by the receive loop only, which is what lets the
+        /// drop accounting go unsynchronised.
+        /// </remarks>
+        internal SsdpSearchRequest? Admit(UdpReceiveResult received)
+        {
+            ReportDroppedSearchesIfDue();
+
+            if (SsdpSearchRequest.Parse(received.Buffer) is not { } request)
+            {
+                LogNonSearchDatagramIgnored(received.RemoteEndPoint, received.Buffer.Length);
+                return null;
+            }
+
+            if (request.SearchTarget is null)
+            {
+                // No ST means nothing can match, so no reply was ever sent - only the MX wait was spent.
+                LogSearchWithoutTargetIgnored(received.RemoteEndPoint);
+                return null;
+            }
+
+            if (!_replySlots.Wait(0))
+            {
+                RecordDroppedSearch(received.RemoteEndPoint);
+                return null;
+            }
+
+            return request;
+        }
+
+        /// <summary>
+        /// Free reply slots, for tests asserting what takes one.
+        /// </summary>
+        internal int AvailableReplySlots => _replySlots.CurrentCount;
+
+        private void RecordDroppedSearch(IPEndPoint remoteEndPoint)
+        {
+            if (!_isDropping)
+            {
+                _isDropping = true;
+                _dropReportStartedAt = _timeProvider.GetTimestamp();
+                LogSearchDropped(remoteEndPoint, MaxConcurrentReplies);
+                return;
+            }
+
+            _droppedSinceReport++;
+
+            if (_dropSources.Count < MaxTrackedDropSources)
+            {
+                _ = _dropSources.Add(remoteEndPoint.Address);
+            }
+        }
+
+        private void ReportDroppedSearchesIfDue()
+        {
+            if (!_isDropping || _timeProvider.GetElapsedTime(_dropReportStartedAt) < _dropReportInterval)
+            {
+                return;
+            }
+
+            if (_droppedSinceReport == 0)
+            {
+                // A whole interval without a drop ends the flood, so the next drop is logged on its own again.
+                _isDropping = false;
+                LogSearchesNoLongerDropped();
+                return;
+            }
+
+            LogSearchesDropped(_droppedSinceReport, _dropSources.Count, (int)_dropReportInterval.TotalSeconds);
+            _droppedSinceReport = 0;
+            _dropSources.Clear();
+            _dropReportStartedAt = _timeProvider.GetTimestamp();
+        }
+
+        /// <summary>
         /// Runs one search to completion off the receive loop, observing whatever it throws.
         /// </summary>
         /// <remarks>
         /// Nothing awaits this, so an unobserved exception would surface far from its cause - hence the
         /// catch-all here rather than at the call site. The slot cap is what keeps "not awaited" from
-        /// meaning "unbounded".
+        /// meaning "unbounded"; the slot itself is taken by <see cref="Admit"/> and released here.
         /// </remarks>
-        private async Task HandleSafeAsync(
+        internal async Task HandleSafeAsync(
             UdpClient client,
             UdpReceiveResult received,
+            SsdpSearchRequest request,
             CancellationToken cancellationToken)
         {
-            if (!await _replySlots.WaitAsync(TimeSpan.Zero, cancellationToken))
-            {
-                LogSearchDropped(received.RemoteEndPoint.ToString(), MaxConcurrentReplies);
-                return;
-            }
-
             try
             {
-                await HandleAsync(client, received, cancellationToken);
+                await HandleAsync(client, received, request, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -182,7 +272,7 @@ namespace DlnaServer.Host.Upnp.Discovery
             {
                 // One malformed M-SEARCH must not end discovery for the process lifetime. The datagram
                 // comes off the network, so its contents are not ours to trust.
-                LogSearchFailed(received.RemoteEndPoint.ToString(), exception);
+                LogSearchFailed(received.RemoteEndPoint, exception);
             }
             finally
             {
@@ -193,31 +283,20 @@ namespace DlnaServer.Host.Upnp.Discovery
         private async Task HandleAsync(
             UdpClient client,
             UdpReceiveResult received,
+            SsdpSearchRequest request,
             CancellationToken cancellationToken)
         {
-            var message = Encoding.UTF8.GetString(received.Buffer);
-
-            if (!message.StartsWith(SearchMethod, StringComparison.OrdinalIgnoreCase)
-                || !message.Contains(DiscoverHeader, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-
-            var searchTarget = ReadHeader(message, "ST:");
+            // Admit lets no search without a target through.
+            var searchTarget = request.SearchTarget!;
 
             // MX is the spec's answer to amplification: a responder must wait a random interval up to MX
             // before replying, so a burst of spoofed searches spreads out instead of becoming an
             // instant 27x reply for every one. It was read by nothing, so every reply went out at once.
-            var delay = ResolveSearchDelay(ReadHeader(message, "MX:"));
+            var delay = ResolveSearchDelay(request.MaxWaitSeconds);
 
             if (delay > TimeSpan.Zero)
             {
                 await Task.Delay(delay, _timeProvider, cancellationToken);
-            }
-
-            if (searchTarget is null)
-            {
-                return;
             }
 
             var useLegacyMatch = _options.CurrentValue.Compatibility.UseLegacyInvertedSearchTargetMatch;
@@ -233,46 +312,58 @@ namespace DlnaServer.Host.Upnp.Discovery
             // either reworks the discovery path, which cannot be verified without a multi-homed host and
             // a real television.
             var identity = _devices.Resolve(received.RemoteEndPoint.Address);
+            var templates = GetReplyTemplates(identity);
             var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
             var answered = 0;
 
-            foreach (var notificationType in SsdpAdvertisement.NotificationTypesFor(identity))
+            for (var index = 0; index < templates.NotificationTypes.Count; index++)
             {
-                if (!SsdpAdvertisement.ShouldAnswer(searchTarget, notificationType, useLegacyMatch))
+                if (!SsdpAdvertisement.ShouldAnswer(searchTarget, templates.NotificationTypes[index], useLegacyMatch))
                 {
                     continue;
                 }
 
-                var response = SsdpMessageBuilder.CreateSearchResponse(
-                    nowUtc,
-                    identity.DescriptionUrl,
-                    _serverSignature,
-                    notificationType,
-                    SsdpMessageBuilder.CreateUniqueServiceName(identity.DeviceId, notificationType));
+                var buffer = ArrayPool<byte>.Shared.Rent(templates.MaxLength(index));
 
                 try
                 {
-                    var bytes = Encoding.UTF8.GetBytes(response);
-                    _ = await client.SendAsync(bytes, received.RemoteEndPoint, cancellationToken);
+                    var length = templates.Write(index, nowUtc, buffer);
+                    _ = await client.SendAsync(buffer.AsMemory(0, length), received.RemoteEndPoint, cancellationToken);
                     answered++;
                 }
                 catch (SocketException exception)
                 {
-                    LogReplyFailed(received.RemoteEndPoint.ToString(), exception.Message);
+                    LogReplyFailed(received.RemoteEndPoint, exception.Message);
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
                 }
             }
 
-            LogSearchAnswered(searchTarget, received.RemoteEndPoint.ToString(), answered);
+            LogSearchAnswered(searchTarget, received.RemoteEndPoint, answered);
         }
 
         /// <summary>
-        /// Reads a header value out of a raw SSDP datagram.
+        /// The reply templates for an identity, built once and kept until the identity changes.
         /// </summary>
-        /// <remarks>
-        /// Splits on any line ending rather than the platform's. The reference split on
-        /// <c>Environment.NewLine</c>, which on Linux is a bare newline while SSDP datagrams use CRLF -
-        /// so every header value there carried a trailing carriage return.
-        /// </remarks>
+        internal SsdpSearchReplyTemplates GetReplyTemplates(UpnpDeviceIdentity identity)
+        {
+            var templates = _replyTemplates;
+
+            if (templates is not null && templates.Identity.Equals(identity))
+            {
+                return templates;
+            }
+
+            // Two replies racing here both build; either result is correct, so the last one simply stays.
+            templates = new SsdpSearchReplyTemplates(identity, _serverSignature);
+            _replyTemplates = templates;
+            LogReplyTemplatesBuilt(identity.Address, templates.NotificationTypes.Count);
+
+            return templates;
+        }
+
         /// <summary>
         /// A random wait up to the requested <c>MX</c>, clamped to what the specification allows.
         /// </summary>
@@ -280,29 +371,15 @@ namespace DlnaServer.Host.Upnp.Discovery
         /// MX is seconds and the specification caps it at 5; anything larger or unparseable falls back to
         /// the default rather than letting a searcher choose how long this server holds a reply.
         /// </remarks>
-        private static TimeSpan ResolveSearchDelay(string? mx)
+        private static TimeSpan ResolveSearchDelay(int? mx)
         {
-            if (!int.TryParse(mx, CultureInfo.InvariantCulture, out var seconds) || seconds <= 0)
-            {
-                seconds = DefaultSearchDelaySeconds;
-            }
+            var seconds = mx is > 0
+                ? mx.Value
+                : DefaultSearchDelaySeconds;
 
             var ceiling = Math.Min(seconds, MaxSearchDelaySeconds);
 
             return TimeSpan.FromMilliseconds(Random.Shared.Next(0, ceiling * 1000));
-        }
-
-        private static string? ReadHeader(string message, string headerPrefix)
-        {
-            foreach (var line in message.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (line.StartsWith(headerPrefix, StringComparison.OrdinalIgnoreCase))
-                {
-                    return line[headerPrefix.Length..].Trim();
-                }
-            }
-
-            return null;
         }
 
         private UdpClient? TryCreateListener()

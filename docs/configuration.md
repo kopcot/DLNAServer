@@ -98,7 +98,7 @@ for defaults.
 | `Thumbnails.SubFolderName` | yes | yes | no | blank, and a cache inside a source folder no exclusion covers |
 | `Thumbnails.DownloadFFmpeg` | yes | yes | no | - |
 | `FileCache.*` | yes | yes | no | a per-file limit above the total |
-| `Compatibility.*` | yes | yes | no | - |
+| `Compatibility.*` | yes | yes - `AnswerBrowseOutsideSoapCore` (on by default; off hands every Browse back to SoapCore, [ADR 0053](ADR/0053-browse-answered-outside-soapcore.md)) from the next Browse | no | - |
 | `Database.*` | yes | no | yes | - |
 | `Upload.Enabled` | yes | no | **yes** - the endpoint is created at startup or not at all | - |
 | `Upload.DestinationFolder` | yes | yes | no | a folder outside every source folder |

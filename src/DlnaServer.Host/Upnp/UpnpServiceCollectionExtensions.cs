@@ -39,6 +39,9 @@ namespace DlnaServer.Host.Upnp
                     Environment.MachineName,
                     port));
 
+            // description.xml changes only with the settings or an identity, so it is built once for each.
+            _ = services.AddSingleton<DeviceDescriptionCache>();
+
             _ = services.AddSoapCore<CustomEnvelopeMessage>();
             _ = services.AddScoped<IContentDirectoryService, ContentDirectoryService>();
             _ = services.AddScoped<IConnectionManagerService, ConnectionManagerService>();

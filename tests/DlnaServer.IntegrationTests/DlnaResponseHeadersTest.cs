@@ -24,7 +24,7 @@ namespace DlnaServer.IntegrationTests
                 context.Request,
                 context.Response,
                 DlnaMedia.Video,
-                DlnaProtocolInfo.ContentFeaturesFor(DlnaMime.VideoMp4, "AVC_MP4_BL_CIF15_AAC_520", ".mp4"));
+                DlnaProtocolInfo.GetResource(DlnaMime.VideoMp4, "AVC_MP4_BL_CIF15_AAC_520", ".mp4", wasCached: out _).ContentFeatures);
 
             // Assert
             context.Response.Headers[DlnaResponseHeaders.TransferMode].ToString().Should().Be("Streaming",
@@ -42,7 +42,7 @@ namespace DlnaServer.IntegrationTests
                 context.Request,
                 context.Response,
                 DlnaMedia.Image,
-                DlnaProtocolInfo.ContentFeaturesFor(DlnaMime.ImageJpeg, "JPEG", ".jpg"));
+                DlnaProtocolInfo.GetResource(DlnaMime.ImageJpeg, "JPEG", ".jpg", wasCached: out _).ContentFeatures);
 
             // Assert
             context.Response.Headers[DlnaResponseHeaders.TransferMode].ToString().Should().Be("Interactive",
@@ -66,7 +66,7 @@ namespace DlnaServer.IntegrationTests
                 context.Request,
                 context.Response,
                 DlnaMedia.Video,
-                DlnaProtocolInfo.ContentFeaturesFor(DlnaMime.VideoMp4, "MP4", ".mp4"));
+                DlnaProtocolInfo.GetResource(DlnaMime.VideoMp4, "MP4", ".mp4", wasCached: out _).ContentFeatures);
 
             // Assert
             context.Response.Headers[DlnaResponseHeaders.TransferMode].ToString().Should().Be(requested,
@@ -85,7 +85,7 @@ namespace DlnaServer.IntegrationTests
                 context.Request,
                 context.Response,
                 DlnaMedia.Audio,
-                DlnaProtocolInfo.ContentFeaturesFor(DlnaMime.AudioMp4, "MP4", ".mp3"));
+                DlnaProtocolInfo.GetResource(DlnaMime.AudioMp4, "MP4", ".mp3", wasCached: out _).ContentFeatures);
 
             // Assert
             context.Response.Headers[DlnaResponseHeaders.TransferMode].ToString().Should().Be("Streaming",
@@ -101,14 +101,14 @@ namespace DlnaServer.IntegrationTests
         {
             // Arrange
             var context = new DefaultHttpContext();
-            var protocolInfo = DlnaProtocolInfo.ForResource(DlnaMime.VideoXMatroska, null, ".mkv");
+            var protocolInfo = DlnaProtocolInfo.GetResource(DlnaMime.VideoXMatroska, null, ".mkv", wasCached: out _).ProtocolInfo;
 
             // Act
             DlnaResponseHeaders.Apply(
                 context.Request,
                 context.Response,
                 DlnaMedia.Video,
-                DlnaProtocolInfo.ContentFeaturesFor(DlnaMime.VideoXMatroska, null, ".mkv"));
+                DlnaProtocolInfo.GetResource(DlnaMime.VideoXMatroska, null, ".mkv", wasCached: out _).ContentFeatures);
 
             // Assert
             var contentFeatures = context.Response.Headers[DlnaResponseHeaders.ContentFeatures].ToString();
@@ -162,10 +162,10 @@ namespace DlnaServer.IntegrationTests
         {
             // Arrange
             var context = new DefaultHttpContext();
-            var contentFeatures = DlnaProtocolInfo.ContentFeaturesFor(
+            var contentFeatures = DlnaProtocolInfo.GetResource(
                 mime,
                 dlnaProfileName: null,
-                fileExtension: ".bin");
+                fileExtension: ".bin", wasCached: out _).ContentFeatures;
 
             // Act
             DlnaResponseHeaders.Apply(context.Request, context.Response, mime.ToMedia(), contentFeatures);
@@ -196,7 +196,7 @@ namespace DlnaServer.IntegrationTests
                 context.Request,
                 context.Response,
                 DlnaMedia.Video,
-                DlnaProtocolInfo.ContentFeaturesFor(DlnaMime.VideoMp4, "MP4", ".mp4"));
+                DlnaProtocolInfo.GetResource(DlnaMime.VideoMp4, "MP4", ".mp4", wasCached: out _).ContentFeatures);
 
             // Assert
             context.Response.Headers[DlnaResponseHeaders.RealTimeInfo].ToString().Should().Be("DLNA.ORG_TLAG=*",

@@ -1,3 +1,4 @@
+using System.Text;
 using DlnaServer.Upnp.Constants;
 using DlnaServer.Upnp.Ssdp;
 
@@ -114,6 +115,122 @@ namespace DlnaServer.UnitTests.Upnp
 
             message.Should().Be(expected,
                 "because the M-SEARCH reply is what a renderer uses to locate the description document");
+        }
+
+        // Every advertised target with its USN, spelt out rather than derived from production constants,
+        // so the pins below hold the bytes a television receives even if a constant moves.
+        private static readonly (string NotificationType, string UniqueServiceName)[] _advertisedTargets =
+        [
+            ("upnp:rootdevice", "uuid:11111111-2222-3333-4444-555555555555::upnp:rootdevice"),
+            ("urn:schemas-upnp-org:device:MediaServer:1",
+                "uuid:11111111-2222-3333-4444-555555555555::urn:schemas-upnp-org:device:MediaServer:1"),
+            ("urn:schemas-upnp-org:service:ContentDirectory:1",
+                "uuid:11111111-2222-3333-4444-555555555555::urn:schemas-upnp-org:service:ContentDirectory:1"),
+            ("urn:schemas-upnp-org:service:AVTransport:1",
+                "uuid:11111111-2222-3333-4444-555555555555::urn:schemas-upnp-org:service:AVTransport:1"),
+            ("urn:schemas-upnp-org:service:ConnectionManager:1",
+                "uuid:11111111-2222-3333-4444-555555555555::urn:schemas-upnp-org:service:ConnectionManager:1"),
+            ("urn:schemas-upnp-org:service:X_MS_MediaReceiverRegistrar:1",
+                "uuid:11111111-2222-3333-4444-555555555555::urn:schemas-upnp-org:service:X_MS_MediaReceiverRegistrar:1"),
+            ("uuid:11111111-2222-3333-4444-555555555555", "uuid:11111111-2222-3333-4444-555555555555"),
+        ];
+
+        private static IEnumerable<TestCaseData> NotifyPins()
+        {
+            foreach (var subtype in new[] { "ssdp:alive", "ssdp:byebye" })
+            {
+                foreach (var host in new[] { "239.255.255.250:1900", "255.255.255.255:1900" })
+                {
+                    foreach (var (notificationType, uniqueServiceName) in _advertisedTargets)
+                    {
+                        yield return new TestCaseData(subtype, host, notificationType, uniqueServiceName)
+                            .SetArgDisplayNames(subtype, host, notificationType);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Pins every NOTIFY the server sends - both subtypes, both destinations, all seven targets - as
+        /// literal bytes, so a change to how the datagrams are built or cached cannot alter the wire.
+        /// </summary>
+        [TestCaseSource(nameof(NotifyPins))]
+        public void CreateNotify_ForEveryAdvertisement_ProducesThePinnedBytes(
+            string subtype,
+            string host,
+            string notificationType,
+            string uniqueServiceName)
+        {
+            // Arrange
+            var expected =
+                "NOTIFY * HTTP/1.1\r\n"
+                + "HOST: " + host + "\r\n"
+                + "CACHE-CONTROL: max-age=600\r\n"
+                + "LOCATION: http://192.168.1.50:26851/media/description.xml?uuid=11111111-2222-3333-4444-555555555555\r\n"
+                + "SERVER: Linux/64bit/5.10 UPnP/1.0 DLNADOC/1.5 zen_dlna/1.0/26851\r\n"
+                + "NTS: " + subtype + "\r\n"
+                + "NT: " + notificationType + "\r\n"
+                + "USN: " + uniqueServiceName + "\r\n"
+                + "\r\n";
+
+            // Act
+            var message = SsdpMessageBuilder.CreateNotify(
+                hostEndpoint: host,
+                descriptionUrl: _descriptionUrl,
+                serverSignature: Signature,
+                notificationSubtype: subtype,
+                notificationType: notificationType,
+                uniqueServiceName: SsdpMessageBuilder.CreateUniqueServiceName(
+                    deviceId: _deviceId,
+                    notificationType: notificationType));
+
+            // Assert
+            Encoding.UTF8.GetBytes(message).Should().Equal(Encoding.UTF8.GetBytes(expected),
+                "because these are the exact bytes a renderer has always received for this announcement");
+        }
+
+        private static IEnumerable<TestCaseData> SearchResponsePins()
+        {
+            foreach (var (notificationType, uniqueServiceName) in _advertisedTargets)
+            {
+                yield return new TestCaseData(notificationType, uniqueServiceName).SetArgDisplayNames(notificationType);
+            }
+        }
+
+        /// <summary>
+        /// Pins every M-SEARCH reply the server can send, for a fixed clock, as literal bytes.
+        /// </summary>
+        [TestCaseSource(nameof(SearchResponsePins))]
+        public void CreateSearchResponse_ForEveryTarget_ProducesThePinnedBytes(
+            string notificationType,
+            string uniqueServiceName)
+        {
+            // Arrange
+            var nowUtc = new DateTime(2026, 12, 1, 7, 5, 9, DateTimeKind.Utc);
+            var expected =
+                "HTTP/1.1 200 OK\r\n"
+                + "CACHE-CONTROL: max-age=600\r\n"
+                + "DATE: Tue, 01 Dec 2026 07:05:09 GMT\r\n"
+                + "EXT: \r\n"
+                + "LOCATION: http://192.168.1.50:26851/media/description.xml?uuid=11111111-2222-3333-4444-555555555555\r\n"
+                + "SERVER: Linux/64bit/5.10 UPnP/1.0 DLNADOC/1.5 zen_dlna/1.0/26851\r\n"
+                + "ST: " + notificationType + "\r\n"
+                + "USN: " + uniqueServiceName + "\r\n"
+                + "\r\n";
+
+            // Act
+            var message = SsdpMessageBuilder.CreateSearchResponse(
+                nowUtc: nowUtc,
+                descriptionUrl: _descriptionUrl,
+                serverSignature: Signature,
+                searchTarget: notificationType,
+                uniqueServiceName: SsdpMessageBuilder.CreateUniqueServiceName(
+                    deviceId: _deviceId,
+                    notificationType: notificationType));
+
+            // Assert
+            Encoding.UTF8.GetBytes(message).Should().Equal(Encoding.UTF8.GetBytes(expected),
+                "because these are the exact bytes a renderer has always received in reply to a search");
         }
 
         [Test]

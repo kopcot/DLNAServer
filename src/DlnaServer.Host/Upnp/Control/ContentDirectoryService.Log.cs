@@ -1,3 +1,5 @@
+using DlnaServer.Host.Delivery.Prefetch;
+
 namespace DlnaServer.Host.Upnp.Control
 {
     internal sealed partial class ContentDirectoryService
@@ -46,5 +48,34 @@ namespace DlnaServer.Host.Upnp.Control
             Message = "X_SetBookmark discarded for object {ObjectId} at {PositionInSeconds} s; "
                 + "this server stores no playback state")]
         private partial void LogBookmarkDiscarded(string objectId, int positionInSeconds);
+
+        /// <summary>
+        /// Where a folder page's two counts came from: told by a short page, or run as a statement.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 4,
+            Level = LogLevel.Debug,
+            Message = "Browse of folder {ObjectId} counted {ContainerCount} containers (count statement run: "
+                + "{IsContainerCountRun}) and {FileCount} files (count statement run: {IsFileCountRun})")]
+        private partial void LogFolderCountsResolved(
+            Guid objectId,
+            int containerCount,
+            bool isContainerCountRun,
+            int fileCount,
+            bool isFileCountRun);
+
+        /// <summary>
+        /// Preview warming stopped early: the backlog refused a preview for a reason every later one on the
+        /// page would meet too.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 5,
+            Level = LogLevel.Debug,
+            Message = "Preview warming stopped at file {Position} of {PageCount}: the backlog answered {Refusal}")]
+        private static partial void LogPreviewWarmingStopped(
+            ILogger logger,
+            MediaCacheEnqueueResult refusal,
+            int position,
+            int pageCount);
     }
 }

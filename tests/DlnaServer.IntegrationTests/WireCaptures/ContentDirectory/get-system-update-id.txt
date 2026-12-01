@@ -1,0 +1,16 @@
+HTTP/1.1 200 OK
+Content-Length: {length}
+Content-Type: text/xml; charset="utf-8"
+Date: {date}
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
+Referrer-Policy: same-origin
+
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <s:Body>
+    <GetSystemUpdateIDResponse xmlns="urn:schemas-upnp-org:service:ContentDirectory:1">
+      <Id>1</Id>
+    </GetSystemUpdateIDResponse>
+  </s:Body>
+</s:Envelope>

@@ -1,6 +1,6 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
-using System.Text;
 using DlnaServer.Core.Configuration;
 using DlnaServer.Upnp.Ssdp;
 using Microsoft.Extensions.Options;
@@ -18,18 +18,36 @@ namespace DlnaServer.Host.Upnp.Discovery
     /// when a datagram failed, which its own logs show happening; a transient network blip should not cost
     /// the server its index and every open stream.
     /// </para>
+    /// <para>
+    /// The socket and the encoded datagrams are kept across announcements in an
+    /// <see cref="SsdpAnnouncementTarget"/> and rebuilt only when the interfaces change; a socket whose send
+    /// fails is closed and reopened for the next announcement. The interfaces themselves are re-read on an
+    /// address-change event, after a socket fails to open or to send, every five minutes in case an event was
+    /// missed, and every interval while none is usable.
+    /// </para>
     /// </remarks>
     internal sealed partial class SsdpNotifierHostedService : BackgroundService
     {
-        private const string AliveSubtype = "ssdp:alive";
-        private const string ByebyeSubtype = "ssdp:byebye";
+        internal const string AliveSubtype = "ssdp:alive";
+        internal const string ByebyeSubtype = "ssdp:byebye";
         private const int MulticastTimeToLive = 10;
 
         private const int MinimumAliveIntervalSeconds = 5;
         private const int DefaultAliveIntervalSeconds = 30;
 
+        // Why an interface re-read ran, for the Debug line that records it.
+        private const string RereadForNoInterface = "no usable interface yet";
+        private const string RereadForAddressChange = "an address changed, or a socket on one failed";
+        private const string RereadForSafetyPoll = "the five-minute check";
+        private const string RereadForMissingEvents = "address-change events are unavailable";
+
+        // Enumerating interfaces costs ~25 KB and ~15 ms on Windows, so it waits for an event; this is
+        // the bound on how long a missed event can leave a changed address unadvertised.
+        private static readonly TimeSpan _safetyRereadInterval = TimeSpan.FromMinutes(5);
+
         private readonly IUpnpDeviceRegistry _devices;
         private readonly IOptionsMonitor<DlnaOptions> _options;
+        private readonly TimeProvider _timeProvider;
         private readonly ILogger<SsdpNotifierHostedService> _logger;
         private readonly string _serverSignature;
 
@@ -37,18 +55,32 @@ namespace DlnaServer.Host.Upnp.Discovery
         // synchronisation - see ResolveInterval for why it is kept at all.
         private TimeSpan _interval = TimeSpan.FromSeconds(DefaultAliveIntervalSeconds);
 
+        // Raised on NetworkChange's own thread or by a socket fault, and consumed by the announce loop, hence Interlocked.
+        private int _addressChangePending;
+        private bool _addressEventsUnavailable;
+        private long _lastRereadAt;
+
+        // Touched only by the announce loop and the byebye after it, which never overlap.
+        private SsdpAnnouncementTarget[] _targets = [];
+        private IReadOnlyList<UpnpDeviceIdentity>? _targetsBuiltFor;
+
         public SsdpNotifierHostedService(
             IUpnpDeviceRegistry devices,
             IOptionsMonitor<DlnaOptions> options,
+            TimeProvider timeProvider,
             ILogger<SsdpNotifierHostedService> logger)
         {
             _devices = devices;
             _options = options;
+            _timeProvider = timeProvider;
             _logger = logger;
 
             _serverSignature = UpnpServerSignature.Create(
                 typeof(SsdpNotifierHostedService).Assembly.GetName().Version ?? new Version(1, 0),
                 options.CurrentValue.Server.Port);
+
+            // The registry resolved the interfaces when it was built, which counts as the first read.
+            _lastRereadAt = timeProvider.GetTimestamp();
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -56,8 +88,9 @@ namespace DlnaServer.Host.Upnp.Discovery
             // Not a return. This used to end the service the first time no interface was found, which on
             // a NAS is routine rather than terminal: the process can start before DHCP hands out a
             // lease, and the server was then unadvertised for the life of the process while looking
-            // perfectly healthy - with every res@url falling back to loopback. Re-resolved each interval
-            // instead, so a late lease and a changed lease both recover on their own.
+            // perfectly healthy - with every res@url falling back to loopback. Re-resolved every interval
+            // while none is usable, and on an address change after that, so a late lease and a changed
+            // lease both recover on their own.
             if (_devices.Identities.Count == 0)
             {
                 LogNoInterfaces();
@@ -67,17 +100,15 @@ namespace DlnaServer.Host.Upnp.Discovery
                 LogAdvertisingAll();
             }
 
+            SubscribeToAddressChanges();
+
             try
             {
                 while (!stoppingToken.IsCancellationRequested)
                 {
                     try
                     {
-                        if (_devices.Refresh())
-                        {
-                            LogInterfacesChanged(_devices.Identities.Count);
-                            LogAdvertisingAll();
-                        }
+                        RereadInterfacesIfDue();
 
                         await AnnounceAsync(AliveSubtype, stoppingToken);
                     }
@@ -113,6 +144,14 @@ namespace DlnaServer.Host.Upnp.Discovery
                     // with an unhandled exception, and the courtesy byebye is not worth that.
                     LogByebyeFailed(exception);
                 }
+
+                DisposeTargets();
+
+                // NetworkChange is static, so a handler left behind would keep this stopped host alive.
+                if (!_addressEventsUnavailable)
+                {
+                    NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
+                }
             }
         }
 
@@ -122,6 +161,75 @@ namespace DlnaServer.Host.Upnp.Discovery
             {
                 LogAdvertising(identity.Address.ToString(), identity.DeviceId);
             }
+        }
+
+        private void SubscribeToAddressChanges()
+        {
+            try
+            {
+                NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
+            }
+            catch (Exception exception)
+            {
+                // Caught whole: the listener is native per platform, and failing to start one must not cost
+                // the server its advertising. Without events, the cadence is the one it had before them.
+                _addressEventsUnavailable = true;
+                LogAddressEventsUnavailable(exception.Message);
+            }
+        }
+
+        /// <summary>
+        /// Notes that an address changed, for the announce loop to re-read the interfaces on its next pass.
+        /// </summary>
+        internal void OnNetworkAddressChanged(object? sender, EventArgs e)
+        {
+            RequestInterfaceReread();
+            LogAddressChangeSignalled();
+        }
+
+        /// <summary>
+        /// Re-reads the interfaces when an event, the safety poll or a missing interface asks for it.
+        /// </summary>
+        internal void RereadInterfacesIfDue()
+        {
+            var reason = SelectRereadReason();
+
+            if (reason is null)
+            {
+                return;
+            }
+
+            _lastRereadAt = _timeProvider.GetTimestamp();
+            LogInterfacesReread(reason);
+
+            if (_devices.Refresh())
+            {
+                LogInterfacesChanged(_devices.Identities.Count);
+                LogAdvertisingAll();
+            }
+        }
+
+        private string? SelectRereadReason()
+        {
+            // Consumed first and unconditionally, so an event is never left pending behind another reason.
+            if (Interlocked.Exchange(ref _addressChangePending, 0) == 1)
+            {
+                return RereadForAddressChange;
+            }
+
+            if (_devices.Identities.Count == 0)
+            {
+                return RereadForNoInterface;
+            }
+
+            if (_addressEventsUnavailable)
+            {
+                return RereadForMissingEvents;
+            }
+
+            return _timeProvider.GetElapsedTime(_lastRereadAt) >= _safetyRereadInterval
+                ? RereadForSafetyPoll
+                : null;
         }
 
         /// <summary>
@@ -154,68 +262,168 @@ namespace DlnaServer.Host.Upnp.Discovery
 
         private async Task AnnounceAsync(string subtype, CancellationToken cancellationToken)
         {
-            var compatibility = _options.CurrentValue.Compatibility;
+            _ = PrepareTargets();
 
-            foreach (var identity in _devices.Identities)
+            await SendAllAsync(subtype, cancellationToken);
+        }
+
+        /// <summary>
+        /// Brings the targets in line with the current identities and opens any socket that is missing.
+        /// </summary>
+        internal IReadOnlyList<SsdpAnnouncementTarget> PrepareTargets()
+        {
+            var identities = _devices.Identities;
+
+            // The registry replaces its list only when the addresses change, so the reference is the test.
+            if (!ReferenceEquals(identities, _targetsBuiltFor))
             {
-                using var client = TryCreateClient(identity.Address);
+                DisposeTargets();
+
+                var targets = new SsdpAnnouncementTarget[identities.Count];
+
+                for (var index = 0; index < targets.Length; index++)
+                {
+                    targets[index] = new SsdpAnnouncementTarget(identities[index], _serverSignature);
+                    LogDatagramsEncoded(identities[index].Address, targets[index].DatagramCount);
+                }
+
+                _targets = targets;
+                _targetsBuiltFor = identities;
+            }
+
+            foreach (var target in _targets)
+            {
+                if (target.Client is not null)
+                {
+                    continue;
+                }
+
+                target.Client = TryCreateClient(target.Identity.Address);
+
+                if (target.Client is not null && target.IsFaulted)
+                {
+                    LogSocketReopened(target.Identity.Address);
+                }
+            }
+
+            return _targets;
+        }
+
+        /// <summary>
+        /// Sends one subtype's datagrams from every target that has a socket.
+        /// </summary>
+        internal async Task SendAllAsync(string subtype, CancellationToken cancellationToken = default)
+        {
+            var alsoBroadcast = _options.CurrentValue.Compatibility.AlsoNotifyBroadcastAddress;
+            var multicastEndpoint = SsdpAnnouncementTarget.MulticastEndpoint;
+            var broadcastEndpoint = SsdpAnnouncementTarget.BroadcastEndpoint;
+
+            foreach (var target in _targets)
+            {
+                var client = target.Client;
 
                 if (client is null)
                 {
                     continue;
                 }
 
-                foreach (var notificationType in SsdpAdvertisement.NotificationTypesFor(identity))
-                {
-                    await SendAsync(client, identity, subtype, notificationType, multicast: true, cancellationToken);
+                var multicast = target.Datagrams(subtype, multicast: true);
+                var broadcast = target.Datagrams(subtype, multicast: false);
+                string? failure = null;
 
-                    if (compatibility.AlsoNotifyBroadcastAddress)
+                for (var index = 0; index < multicast.Length; index++)
+                {
+                    // Not ??=, which would skip every send after the first failure instead of attempting it.
+                    failure = await SendAsync(client, target, multicast[index], multicastEndpoint, cancellationToken)
+                        ?? failure;
+
+                    if (alsoBroadcast)
                     {
-                        await SendAsync(client, identity, subtype, notificationType, multicast: false, cancellationToken);
+                        failure = await SendAsync(client, target, broadcast[index], broadcastEndpoint, cancellationToken)
+                            ?? failure;
                     }
                 }
+
+                RecordOutcome(target, client, failure);
             }
         }
 
-        private async Task SendAsync(
+        // Every datagram is still attempted after one fails: a network that refuses broadcast must not
+        // also lose the multicast copies behind it.
+        private async ValueTask<string?> SendAsync(
             UdpClient client,
-            UpnpDeviceIdentity identity,
-            string subtype,
-            string notificationType,
-            bool multicast,
+            SsdpAnnouncementTarget target,
+            byte[] datagram,
+            IPEndPoint destination,
             CancellationToken cancellationToken)
         {
-            var destination = multicast
-                ? new IPEndPoint(IPAddress.Parse(SsdpMessageBuilder.MulticastAddress), SsdpMessageBuilder.Port)
-                : new IPEndPoint(IPAddress.Broadcast, SsdpMessageBuilder.Port);
-
-            var message = SsdpMessageBuilder.CreateNotify(
-                $"{destination.Address}:{destination.Port}",
-                identity.DescriptionUrl,
-                _serverSignature,
-                subtype,
-                notificationType,
-                SsdpMessageBuilder.CreateUniqueServiceName(identity.DeviceId, notificationType));
-
-            var bytes = Encoding.UTF8.GetBytes(message);
-
             try
             {
-                _ = await client.SendAsync(bytes, destination, cancellationToken);
+                _ = await client.SendAsync(datagram, destination, cancellationToken);
+                return null;
             }
             catch (SocketException exception)
             {
                 // Logged and carried on. A failed datagram is a transient network condition, not a
                 // reason to stop advertising or to restart the server.
-                LogSendFailed(identity.Address.ToString(), exception.Message);
+                LogSendFailed(target.Identity.Address, exception.Message);
+                return exception.Message;
             }
+        }
+
+        private void RecordOutcome(SsdpAnnouncementTarget target, UdpClient client, string? failure)
+        {
+            if (failure is null)
+            {
+                if (target.IsFaulted)
+                {
+                    target.IsFaulted = false;
+                    LogSendsRecovered(target.Identity.Address);
+                }
+
+                return;
+            }
+
+            if (!target.IsFaulted)
+            {
+                target.IsFaulted = true;
+                LogSendsFailing(target.Identity.Address, failure);
+
+                // The first failure of a streak may be an address that went away, so re-read without waiting for an
+                // event that may never come. Once per streak: a network that always refuses the broadcast copy
+                // must not re-enumerate the interfaces on every announcement.
+                RequestInterfaceReread();
+            }
+
+            // A long-lived socket can be left unusable by the failure, so the next announcement gets a fresh one.
+            client.Dispose();
+            target.Client = null;
+        }
+
+        private void RequestInterfaceReread()
+        {
+            _ = Interlocked.Exchange(ref _addressChangePending, 1);
+        }
+
+        private void DisposeTargets()
+        {
+            foreach (var target in _targets)
+            {
+                target.Client?.Dispose();
+                target.Client = null;
+            }
+
+            _targets = [];
+            _targetsBuiltFor = null;
         }
 
         private UdpClient? TryCreateClient(IPAddress address)
         {
+            UdpClient? client = null;
+
             try
             {
-                var client = new UdpClient(AddressFamily.InterNetwork);
+                client = new UdpClient(AddressFamily.InterNetwork);
 
                 client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
                 client.ExclusiveAddressUse = false;
@@ -231,7 +439,13 @@ namespace DlnaServer.Host.Upnp.Discovery
             }
             catch (SocketException exception)
             {
+                // The handle would otherwise wait for the finalizer, once per pass while the address stays unbindable.
+                client?.Dispose();
+
+                // An address that cannot be bound is usually one that has just gone: re-read before the next pass,
+                // which is no more often than the interfaces were read before events were used.
                 LogSocketFailed(address.ToString(), exception.Message);
+                RequestInterfaceReread();
                 return null;
             }
         }

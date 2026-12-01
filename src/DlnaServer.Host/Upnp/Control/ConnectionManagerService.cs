@@ -17,6 +17,10 @@ namespace DlnaServer.Host.Upnp.Control
     /// </remarks>
     internal sealed partial class ConnectionManagerService : IConnectionManagerService
     {
+        // Static because the service is scoped to a request; one reference, so a reader never pairs one options
+        // value with another's list.
+        private static volatile SourceList? _sourceList;
+
         private readonly IOptionsMonitor<DlnaOptions> _options;
         private readonly ILogger<ConnectionManagerService> _logger;
 
@@ -30,7 +34,7 @@ namespace DlnaServer.Host.Upnp.Control
 
         public GetProtocolInfoResponse GetProtocolInfo()
         {
-            var source = DlnaProtocolInfo.BuildSourceList(ResolveServableMimes());
+            var source = ResolveSourceList();
 
             LogProtocolInfoRequested(source);
 
@@ -71,12 +75,44 @@ namespace DlnaServer.Host.Upnp.Control
         }
 
         /// <summary>
+        /// The source list for the options <c>CurrentValue</c> returns now, rebuilt only when it returns
+        /// different ones.
+        /// </summary>
+        /// <remarks>
+        /// Keyed on the options instance and its extension map, which a reload or a settings save replaces;
+        /// the count guards a map grown in place, which nothing in the server does. An entry edited in place
+        /// without changing the count is not seen.
+        /// </remarks>
+        private string ResolveSourceList()
+        {
+            var options = _options.CurrentValue;
+            var extensions = options.Library.MediaFileExtensions;
+            var cached = _sourceList;
+
+            if (cached is not null && cached.IsFor(options, extensions))
+            {
+                return cached.Value;
+            }
+
+            cached = new SourceList(
+                options,
+                extensions,
+                extensions.Count,
+                DlnaProtocolInfo.BuildSourceList(ResolveServableMimes(extensions)));
+            _sourceList = cached;
+
+            LogSourceListBuilt(extensions.Count, cached.Value.Length);
+
+            return cached.Value;
+        }
+
+        /// <summary>
         /// The MIME types this deployment can actually serve: its configured extensions, and everything
         /// scanning is able to infer from an extension on its own.
         /// </summary>
         /// <remarks>
-        /// Read per call rather than cached: the extension map is reloadable, and this action is called
-        /// once or twice per renderer rather than per request.
+        /// Built once per configuration (<see cref="ResolveSourceList"/>): the extension map is reloadable,
+        /// and a reload hands out a new options instance.
         /// <para>
         /// The second tier has to be here, or the server indexes and streams files whose MIME it never
         /// claimed - a renderer matches an item's <c>res@protocolInfo</c> against this list and refuses
@@ -85,11 +121,11 @@ namespace DlnaServer.Host.Upnp.Control
         /// over-claiming a capability costs nothing where under-claiming costs playback.
         /// </para>
         /// </remarks>
-        private IEnumerable<DlnaMime> ResolveServableMimes()
+        private static IEnumerable<DlnaMime> ResolveServableMimes(IDictionary<string, MediaExtensionOptions> extensions)
         {
             // Mime is configured as the name of a DlnaMime member, so an unrecognised value is skipped
             // rather than reported - options validation is what refuses a bad configuration.
-            foreach (var configured in _options.CurrentValue.Library.MediaFileExtensions.Values)
+            foreach (var configured in extensions.Values)
             {
                 if (Enum.TryParse<DlnaMime>(configured.Mime, ignoreCase: true, out var mime)
                     && Enum.IsDefined(mime))
@@ -107,6 +143,20 @@ namespace DlnaServer.Host.Upnp.Control
                 {
                     yield return info.Mime;
                 }
+            }
+        }
+
+        private sealed record SourceList(
+            DlnaOptions Options,
+            IDictionary<string, MediaExtensionOptions> Extensions,
+            int ExtensionCount,
+            string Value)
+        {
+            public bool IsFor(DlnaOptions options, IDictionary<string, MediaExtensionOptions> extensions)
+            {
+                return ReferenceEquals(options, Options)
+                    && ReferenceEquals(extensions, Extensions)
+                    && extensions.Count == ExtensionCount;
             }
         }
     }

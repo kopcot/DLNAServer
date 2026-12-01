@@ -110,7 +110,8 @@
       "UseLegacyInvertedSearchTargetMatch": false,
       "SsdpAliveIntervalInSeconds": 30,
       "AlsoNotifyBroadcastAddress": true,
-      "MaxBrowseRequestedCount": 32
+      "MaxBrowseRequestedCount": 32,
+      "AnswerBrowseOutsideSoapCore": true
     }
   }
 }

@@ -259,3 +259,8 @@ TROUBLESHOOTING
         server, which never sent contentFeatures.dlna.org.
         If it started after subtitles were linked, try
         Dlna.Compatibility.SendSubtitles = false - the old server never offered any.
+
+    A TV stops listing folders after an update
+        Try Dlna.Compatibility.AnswerBrowseOutsideSoapCore = false, which answers
+        every folder listing the way earlier builds did. Nothing on the wire should
+        differ, so a difference is worth reporting.

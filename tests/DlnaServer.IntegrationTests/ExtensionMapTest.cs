@@ -230,7 +230,7 @@ namespace DlnaServer.IntegrationTests
             {
                 // Act
                 var prefilled = ExtensionMap.DefaultProfileFor(mime, extension);
-                var onTheWire = DlnaProtocolInfo.ContentFeaturesFor(mime, dlnaProfileName: null, extension);
+                var onTheWire = DlnaProtocolInfo.GetResource(mime, dlnaProfileName: null, extension, wasCached: out _).ContentFeatures;
 
                 // Assert
                 onTheWire.Should().Contain($"DLNA.ORG_PN={prefilled};",

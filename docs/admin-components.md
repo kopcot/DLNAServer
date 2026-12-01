@@ -1,6 +1,6 @@
 # Admin UI components - what exists and where it is used
 
-**Last refreshed: 2026-11-29**, by reading `src/DlnaServer.Admin/Pages/Settings.razor` and `tests/DlnaServer.UiTests/SettingsPagesTest.cs` for the Settings save result (history section 6zs). The full re-read before it was 2026-11-28, for the removal breaker's Maintenance panel (section 6zh) and its review fixes (section 6zi).
+**Last refreshed: 2026-12-01**, by reading `src/DlnaServer.Admin/Pages/Settings.razor` for the *Compatibility* panel's new `CheckField`, *Answer folder listings with less memory* (history section 6zzb) - no table changes: the panel, its components and the selectors the UI tests use are as they were. Before it, 2026-11-29, by reading `src/DlnaServer.Admin/Pages/Settings.razor` and `tests/DlnaServer.UiTests/SettingsPagesTest.cs` for the Settings save result (history section 6zs). The full re-read before it was 2026-11-28, for the removal breaker's Maintenance panel (section 6zh) and its review fixes (section 6zi).
 
 **Stale check:** on every read, compare the date above with today. More than 14 days old, or older than
 the newest commit touching `src/DlnaServer.Admin` (`git log -1 --format=%cs -- src/DlnaServer.Admin`) →

@@ -14,11 +14,8 @@ namespace DlnaServer.Upnp.Didl
     [XmlRoot(ElementName = "DIDL-Lite", Namespace = XmlNamespaces.DidlLite)]
     public sealed class DidlDocument
     {
-        /// <summary>
-        /// Namespace declarations emitted on the root element.
-        /// </summary>
-        [XmlNamespaceDeclarations]
-        public XmlSerializerNamespaces Namespaces { get; set; } = new(
+        // One instance for every document: the serializer only reads it, and nothing may add to it.
+        private static readonly XmlSerializerNamespaces _namespaces = new(
         [
             new XmlQualifiedName("dc", XmlNamespaces.DublinCore),
             new XmlQualifiedName("dlna", XmlNamespaces.Dlna),
@@ -26,6 +23,15 @@ namespace DlnaServer.Upnp.Didl
             new XmlQualifiedName("sec", XmlNamespaces.Samsung),
             new XmlQualifiedName(string.Empty, XmlNamespaces.DidlLite),
         ]);
+
+        /// <summary>
+        /// Namespace declarations emitted on the root element.
+        /// </summary>
+        /// <remarks>
+        /// Shared by every document, so it is never to be added to - replace it instead.
+        /// </remarks>
+        [XmlNamespaceDeclarations]
+        public XmlSerializerNamespaces Namespaces { get; set; } = _namespaces;
 
         /// <summary>
         /// <b>container</b><br />

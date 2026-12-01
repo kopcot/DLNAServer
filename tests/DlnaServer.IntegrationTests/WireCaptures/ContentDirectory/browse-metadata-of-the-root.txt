@@ -1,0 +1,24 @@
+HTTP/1.1 200 OK
+Content-Length: {length}
+Content-Type: text/xml; charset="utf-8"
+Date: {date}
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
+Referrer-Policy: same-origin
+
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <s:Body>
+    <BrowseResponse xmlns="urn:schemas-upnp-org:service:ContentDirectory:1">
+      <Result>&lt;DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dlna="urn:schemas-dlna-org:metadata-1-0/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:sec="http://www.sec.co.kr/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"&gt;
+&lt;container id="0" parentID="-1" restricted="1" searchable="1"&gt;
+&lt;upnp:class&gt;object.container&lt;/upnp:class&gt;
+&lt;dc:title&gt;ZEN DLNA Server (wire capture)&lt;/dc:title&gt;
+&lt;/container&gt;
+&lt;/DIDL-Lite&gt;</Result>
+      <NumberReturned>1</NumberReturned>
+      <TotalMatches>1</TotalMatches>
+      <UpdateID>1</UpdateID>
+    </BrowseResponse>
+  </s:Body>
+</s:Envelope>

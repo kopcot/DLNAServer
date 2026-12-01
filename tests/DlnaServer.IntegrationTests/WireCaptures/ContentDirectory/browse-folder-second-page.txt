@@ -1,0 +1,164 @@
+HTTP/1.1 200 OK
+Content-Length: {length}
+Content-Type: text/xml; charset="utf-8"
+Date: {date}
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
+Referrer-Policy: same-origin
+
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <s:Body>
+    <BrowseResponse xmlns="urn:schemas-upnp-org:service:ContentDirectory:1">
+      <Result>&lt;DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dlna="urn:schemas-dlna-org:metadata-1-0/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:sec="http://www.sec.co.kr/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"&gt;
+&lt;item id="{id-1}" parentID="{id-2}" restricted="1"&gt;
+&lt;res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="16" duration="1:35:00.000" resolution="1920x1080" bitrate="1000000" nrAudioChannels="6" sampleFrequency="48000"&gt;http://{endpoint}/fileserver/file/{id-1}&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-3}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-4}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-5}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-6}.srt&lt;/res&gt;
+&lt;upnp:class&gt;object.item.videoItem&lt;/upnp:class&gt;
+&lt;dc:title&gt;Film 32 - A Rather Long Title &amp;amp; Its Subtitles, the Extended Cut, Remastered with Commentary and Extras, Restored from the Original Negative&lt;/dc:title&gt;
+&lt;dc:date&gt;{date-1}&lt;/dc:date&gt;
+&lt;upnp:videoCodec&gt;h264&lt;/upnp:videoCodec&gt;
+&lt;upnp:audioCodec&gt;ac3&lt;/upnp:audioCodec&gt;
+&lt;res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000"&gt;http://{endpoint}/fileserver/thumbnail/{id-7}&lt;/res&gt;
+&lt;upnp:albumArtURI&gt;http://{endpoint}/fileserver/thumbnail/{id-7}&lt;/upnp:albumArtURI&gt;
+&lt;upnp:icon&gt;http://{endpoint}/fileserver/thumbnail/{id-7}&lt;/upnp:icon&gt;
+&lt;sec:CaptionInfoEx sec:type="srt"&gt;http://{endpoint}/fileserver/subtitle/{id-3}.srt&lt;/sec:CaptionInfoEx&gt;
+&lt;/item&gt;
+&lt;item id="{id-8}" parentID="{id-2}" restricted="1"&gt;
+&lt;res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="16" duration="1:35:00.000" resolution="1920x1080" bitrate="1000000" nrAudioChannels="6" sampleFrequency="48000"&gt;http://{endpoint}/fileserver/file/{id-8}&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-9}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-10}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-11}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-12}.srt&lt;/res&gt;
+&lt;upnp:class&gt;object.item.videoItem&lt;/upnp:class&gt;
+&lt;dc:title&gt;Film 33 - A Rather Long Title &amp;amp; Its Subtitles, the Extended Cut, Remastered with Commentary and Extras, Restored from the Original Negative&lt;/dc:title&gt;
+&lt;dc:date&gt;{date-2}&lt;/dc:date&gt;
+&lt;upnp:videoCodec&gt;h264&lt;/upnp:videoCodec&gt;
+&lt;upnp:audioCodec&gt;ac3&lt;/upnp:audioCodec&gt;
+&lt;res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000"&gt;http://{endpoint}/fileserver/thumbnail/{id-13}&lt;/res&gt;
+&lt;upnp:albumArtURI&gt;http://{endpoint}/fileserver/thumbnail/{id-13}&lt;/upnp:albumArtURI&gt;
+&lt;upnp:icon&gt;http://{endpoint}/fileserver/thumbnail/{id-13}&lt;/upnp:icon&gt;
+&lt;sec:CaptionInfoEx sec:type="srt"&gt;http://{endpoint}/fileserver/subtitle/{id-9}.srt&lt;/sec:CaptionInfoEx&gt;
+&lt;/item&gt;
+&lt;item id="{id-14}" parentID="{id-2}" restricted="1"&gt;
+&lt;res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="16" duration="1:35:00.000" resolution="1920x1080" bitrate="1000000" nrAudioChannels="6" sampleFrequency="48000"&gt;http://{endpoint}/fileserver/file/{id-14}&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-15}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-16}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-17}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-18}.srt&lt;/res&gt;
+&lt;upnp:class&gt;object.item.videoItem&lt;/upnp:class&gt;
+&lt;dc:title&gt;Film 34 - A Rather Long Title &amp;amp; Its Subtitles, the Extended Cut, Remastered with Commentary and Extras, Restored from the Original Negative&lt;/dc:title&gt;
+&lt;dc:date&gt;{date-3}&lt;/dc:date&gt;
+&lt;upnp:videoCodec&gt;h264&lt;/upnp:videoCodec&gt;
+&lt;upnp:audioCodec&gt;ac3&lt;/upnp:audioCodec&gt;
+&lt;res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000"&gt;http://{endpoint}/fileserver/thumbnail/{id-19}&lt;/res&gt;
+&lt;upnp:albumArtURI&gt;http://{endpoint}/fileserver/thumbnail/{id-19}&lt;/upnp:albumArtURI&gt;
+&lt;upnp:icon&gt;http://{endpoint}/fileserver/thumbnail/{id-19}&lt;/upnp:icon&gt;
+&lt;sec:CaptionInfoEx sec:type="srt"&gt;http://{endpoint}/fileserver/subtitle/{id-15}.srt&lt;/sec:CaptionInfoEx&gt;
+&lt;/item&gt;
+&lt;item id="{id-20}" parentID="{id-2}" restricted="1"&gt;
+&lt;res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="16" duration="1:35:00.000" resolution="1920x1080" bitrate="1000000" nrAudioChannels="6" sampleFrequency="48000"&gt;http://{endpoint}/fileserver/file/{id-20}&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-21}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-22}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-23}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-24}.srt&lt;/res&gt;
+&lt;upnp:class&gt;object.item.videoItem&lt;/upnp:class&gt;
+&lt;dc:title&gt;Film 35 - A Rather Long Title &amp;amp; Its Subtitles, the Extended Cut, Remastered with Commentary and Extras, Restored from the Original Negative&lt;/dc:title&gt;
+&lt;dc:date&gt;{date-4}&lt;/dc:date&gt;
+&lt;upnp:videoCodec&gt;h264&lt;/upnp:videoCodec&gt;
+&lt;upnp:audioCodec&gt;ac3&lt;/upnp:audioCodec&gt;
+&lt;res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000"&gt;http://{endpoint}/fileserver/thumbnail/{id-25}&lt;/res&gt;
+&lt;upnp:albumArtURI&gt;http://{endpoint}/fileserver/thumbnail/{id-25}&lt;/upnp:albumArtURI&gt;
+&lt;upnp:icon&gt;http://{endpoint}/fileserver/thumbnail/{id-25}&lt;/upnp:icon&gt;
+&lt;sec:CaptionInfoEx sec:type="srt"&gt;http://{endpoint}/fileserver/subtitle/{id-21}.srt&lt;/sec:CaptionInfoEx&gt;
+&lt;/item&gt;
+&lt;item id="{id-26}" parentID="{id-2}" restricted="1"&gt;
+&lt;res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="16" duration="1:35:00.000" resolution="1920x1080" bitrate="1000000" nrAudioChannels="6" sampleFrequency="48000"&gt;http://{endpoint}/fileserver/file/{id-26}&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-27}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-28}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-29}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-30}.srt&lt;/res&gt;
+&lt;upnp:class&gt;object.item.videoItem&lt;/upnp:class&gt;
+&lt;dc:title&gt;Film 36 - A Rather Long Title &amp;amp; Its Subtitles, the Extended Cut, Remastered with Commentary and Extras, Restored from the Original Negative&lt;/dc:title&gt;
+&lt;dc:date&gt;{date-5}&lt;/dc:date&gt;
+&lt;upnp:videoCodec&gt;h264&lt;/upnp:videoCodec&gt;
+&lt;upnp:audioCodec&gt;ac3&lt;/upnp:audioCodec&gt;
+&lt;res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000"&gt;http://{endpoint}/fileserver/thumbnail/{id-31}&lt;/res&gt;
+&lt;upnp:albumArtURI&gt;http://{endpoint}/fileserver/thumbnail/{id-31}&lt;/upnp:albumArtURI&gt;
+&lt;upnp:icon&gt;http://{endpoint}/fileserver/thumbnail/{id-31}&lt;/upnp:icon&gt;
+&lt;sec:CaptionInfoEx sec:type="srt"&gt;http://{endpoint}/fileserver/subtitle/{id-27}.srt&lt;/sec:CaptionInfoEx&gt;
+&lt;/item&gt;
+&lt;item id="{id-32}" parentID="{id-2}" restricted="1"&gt;
+&lt;res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="16" duration="1:35:00.000" resolution="1920x1080" bitrate="1000000" nrAudioChannels="6" sampleFrequency="48000"&gt;http://{endpoint}/fileserver/file/{id-32}&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-33}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-34}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-35}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-36}.srt&lt;/res&gt;
+&lt;upnp:class&gt;object.item.videoItem&lt;/upnp:class&gt;
+&lt;dc:title&gt;Film 37 - A Rather Long Title &amp;amp; Its Subtitles, the Extended Cut, Remastered with Commentary and Extras, Restored from the Original Negative&lt;/dc:title&gt;
+&lt;dc:date&gt;{date-6}&lt;/dc:date&gt;
+&lt;upnp:videoCodec&gt;h264&lt;/upnp:videoCodec&gt;
+&lt;upnp:audioCodec&gt;ac3&lt;/upnp:audioCodec&gt;
+&lt;res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000"&gt;http://{endpoint}/fileserver/thumbnail/{id-37}&lt;/res&gt;
+&lt;upnp:albumArtURI&gt;http://{endpoint}/fileserver/thumbnail/{id-37}&lt;/upnp:albumArtURI&gt;
+&lt;upnp:icon&gt;http://{endpoint}/fileserver/thumbnail/{id-37}&lt;/upnp:icon&gt;
+&lt;sec:CaptionInfoEx sec:type="srt"&gt;http://{endpoint}/fileserver/subtitle/{id-33}.srt&lt;/sec:CaptionInfoEx&gt;
+&lt;/item&gt;
+&lt;item id="{id-38}" parentID="{id-2}" restricted="1"&gt;
+&lt;res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="16" duration="1:35:00.000" resolution="1920x1080" bitrate="1000000" nrAudioChannels="6" sampleFrequency="48000"&gt;http://{endpoint}/fileserver/file/{id-38}&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-39}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-40}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-41}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-42}.srt&lt;/res&gt;
+&lt;upnp:class&gt;object.item.videoItem&lt;/upnp:class&gt;
+&lt;dc:title&gt;Film 38 - A Rather Long Title &amp;amp; Its Subtitles, the Extended Cut, Remastered with Commentary and Extras, Restored from the Original Negative&lt;/dc:title&gt;
+&lt;dc:date&gt;{date-7}&lt;/dc:date&gt;
+&lt;upnp:videoCodec&gt;h264&lt;/upnp:videoCodec&gt;
+&lt;upnp:audioCodec&gt;ac3&lt;/upnp:audioCodec&gt;
+&lt;res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000"&gt;http://{endpoint}/fileserver/thumbnail/{id-43}&lt;/res&gt;
+&lt;upnp:albumArtURI&gt;http://{endpoint}/fileserver/thumbnail/{id-43}&lt;/upnp:albumArtURI&gt;
+&lt;upnp:icon&gt;http://{endpoint}/fileserver/thumbnail/{id-43}&lt;/upnp:icon&gt;
+&lt;sec:CaptionInfoEx sec:type="srt"&gt;http://{endpoint}/fileserver/subtitle/{id-39}.srt&lt;/sec:CaptionInfoEx&gt;
+&lt;/item&gt;
+&lt;item id="{id-44}" parentID="{id-2}" restricted="1"&gt;
+&lt;res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="16" duration="1:35:00.000" resolution="1920x1080" bitrate="1000000" nrAudioChannels="6" sampleFrequency="48000"&gt;http://{endpoint}/fileserver/file/{id-44}&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-45}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-46}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-47}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-48}.srt&lt;/res&gt;
+&lt;upnp:class&gt;object.item.videoItem&lt;/upnp:class&gt;
+&lt;dc:title&gt;Film 39 - A Rather Long Title &amp;amp; Its Subtitles, the Extended Cut, Remastered with Commentary and Extras, Restored from the Original Negative&lt;/dc:title&gt;
+&lt;dc:date&gt;{date-8}&lt;/dc:date&gt;
+&lt;upnp:videoCodec&gt;h264&lt;/upnp:videoCodec&gt;
+&lt;upnp:audioCodec&gt;ac3&lt;/upnp:audioCodec&gt;
+&lt;res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000"&gt;http://{endpoint}/fileserver/thumbnail/{id-49}&lt;/res&gt;
+&lt;upnp:albumArtURI&gt;http://{endpoint}/fileserver/thumbnail/{id-49}&lt;/upnp:albumArtURI&gt;
+&lt;upnp:icon&gt;http://{endpoint}/fileserver/thumbnail/{id-49}&lt;/upnp:icon&gt;
+&lt;sec:CaptionInfoEx sec:type="srt"&gt;http://{endpoint}/fileserver/subtitle/{id-45}.srt&lt;/sec:CaptionInfoEx&gt;
+&lt;/item&gt;
+&lt;item id="{id-50}" parentID="{id-2}" restricted="1"&gt;
+&lt;res protocolInfo="http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000" size="16" duration="1:35:00.000" resolution="1920x1080" bitrate="1000000" nrAudioChannels="6" sampleFrequency="48000"&gt;http://{endpoint}/fileserver/file/{id-50}&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-51}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-52}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-53}.srt&lt;/res&gt;
+&lt;res protocolInfo="http-get:*:text/srt:*"&gt;http://{endpoint}/fileserver/subtitle/{id-54}.srt&lt;/res&gt;
+&lt;upnp:class&gt;object.item.videoItem&lt;/upnp:class&gt;
+&lt;dc:title&gt;Film 40 - A Rather Long Title &amp;amp; Its Subtitles, the Extended Cut, Remastered with Commentary and Extras, Restored from the Original Negative&lt;/dc:title&gt;
+&lt;dc:date&gt;{date-9}&lt;/dc:date&gt;
+&lt;upnp:videoCodec&gt;h264&lt;/upnp:videoCodec&gt;
+&lt;upnp:audioCodec&gt;ac3&lt;/upnp:audioCodec&gt;
+&lt;res protocolInfo="http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_TN;DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=20F00000000000000000000000000000"&gt;http://{endpoint}/fileserver/thumbnail/{id-55}&lt;/res&gt;
+&lt;upnp:albumArtURI&gt;http://{endpoint}/fileserver/thumbnail/{id-55}&lt;/upnp:albumArtURI&gt;
+&lt;upnp:icon&gt;http://{endpoint}/fileserver/thumbnail/{id-55}&lt;/upnp:icon&gt;
+&lt;sec:CaptionInfoEx sec:type="srt"&gt;http://{endpoint}/fileserver/subtitle/{id-51}.srt&lt;/sec:CaptionInfoEx&gt;
+&lt;/item&gt;
+&lt;/DIDL-Lite&gt;</Result>
+      <NumberReturned>9</NumberReturned>
+      <TotalMatches>41</TotalMatches>
+      <UpdateID>1</UpdateID>
+    </BrowseResponse>
+  </s:Body>
+</s:Envelope>

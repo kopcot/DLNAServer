@@ -30,5 +30,13 @@ namespace DlnaServer.Host.Upnp.Control
             Level = LogLevel.Debug,
             Message = "ConnectionComplete requested for connection {ConnectionId}")]
         private partial void LogConnectionCompleteRequested(int connectionId);
+
+        // Debug: once per configuration, so a stale list after a settings save can be told from a cached one.
+        [LoggerMessage(
+            EventId = 5,
+            Level = LogLevel.Debug,
+            Message = "GetProtocolInfo source list built from {ExtensionCount} configured extensions "
+                + "({Length} characters); kept until the configuration changes")]
+        private partial void LogSourceListBuilt(int extensionCount, int length);
     }
 }

@@ -17,7 +17,7 @@ namespace DlnaServer.Host.Upnp.Control
     /// Resource URLs are built against the local endpoint the request arrived on, so a multi-homed
     /// server hands each renderer a URL reachable from the interface it is actually using.
     /// </remarks>
-    internal static class DidlMapper
+    internal static partial class DidlMapper
     {
         /// <summary>
         /// Identifier the UPnP root container is addressed by.
@@ -26,6 +26,8 @@ namespace DlnaServer.Host.Upnp.Control
 
         // A folder of forty language variants must not make every Browse of it forty resources longer.
         private const int MaxSubtitleResources = 8;
+
+        private const int ExtensionBufferLength = 32;
 
         /// <summary>
         /// Maps a directory, declaring <paramref name="parentId"/> as its parent.
@@ -36,9 +38,17 @@ namespace DlnaServer.Host.Upnp.Control
         /// <c>parentID</c> = C, whatever its position in the tree; in a <c>BrowseMetadata</c> reply the
         /// object describes itself and declares its real parent. See <see cref="ParentIdOf(MediaFileBrowseDto)"/>.
         /// </remarks>
-        public static DidlContainer MapContainer(MediaDirectoryDto directory, string endpoint, string parentId)
+        public static DidlContainer MapContainer(
+            MediaDirectoryDto directory,
+            string endpoint,
+            string parentId,
+            DidlOptionalProperties properties)
         {
             ArgumentNullException.ThrowIfNull(directory);
+
+            var folderIcon = properties.AlbumArt || properties.Icon
+                ? $"http://{endpoint}/icon/folder.jpg"
+                : null;
 
             return new DidlContainer
             {
@@ -47,8 +57,12 @@ namespace DlnaServer.Host.Upnp.Control
                 Class = DlnaItemClass.Container.ToUpnpClass(),
                 Title = ToXmlText(directory.Name),
                 Searchable = "1",
-                AlbumArtUri = $"http://{endpoint}/icon/folder.jpg",
-                Icon = $"http://{endpoint}/icon/folder.jpg",
+                AlbumArtUri = properties.AlbumArt
+                    ? folderIcon
+                    : null,
+                Icon = properties.Icon
+                    ? folderIcon
+                    : null,
             };
         }
 
@@ -63,16 +77,70 @@ namespace DlnaServer.Host.Upnp.Control
         /// content at all. The reference gets it right by construction: it stamps the root's own
         /// identifier on every object it returns from a root listing.
         /// </remarks>
+        /// <param name="file">The file.</param>
+        /// <param name="endpoint">The endpoint resource URLs are built against.</param>
+        /// <param name="parentId">The <c>parentID</c> the item declares.</param>
+        /// <param name="subtitles">The file's offerable subtitles, in the order they are offered.</param>
+        /// <param name="properties">The optional properties the filter asked for; the others are never built.</param>
+        /// <param name="logger">Where a protocolInfo built outside the cache is reported, at Debug.</param>
         public static DidlItem MapItem(
             MediaFileBrowseDto file,
             string endpoint,
             string parentId,
-            IReadOnlyList<SubtitleFileDto> subtitles)
+            IReadOnlyList<SubtitleFileDto> subtitles,
+            DidlOptionalProperties properties,
+            ILogger logger)
         {
             ArgumentNullException.ThrowIfNull(file);
             ArgumentNullException.ThrowIfNull(subtitles);
+            ArgumentNullException.ThrowIfNull(logger);
+
+            var protocolInfo = DlnaProtocolInfo.GetResource(file.Mime, file.DlnaProfileName, file.Extension, out var wasCached);
+
+            if (!wasCached)
+            {
+                LogProtocolInfoNotCached(
+                    logger,
+                    file.Mime,
+                    file.DlnaProfileName,
+                    file.Extension,
+                    DlnaProtocolInfo.MaxUncataloguedResources);
+            }
 
             var thumbnail = ResolveThumbnail(file, endpoint);
+            var caption = properties.CaptionInfo
+                ? PreferredCaption(subtitles)
+                : null;
+
+            // Sized for the media and every subtitle it can carry, so the list never grows.
+            var resources = new List<DidlResource>(1 + Math.Min(subtitles.Count, MaxSubtitleResources))
+            {
+                new DidlResource
+                {
+                    ProtocolInfo = protocolInfo.ProtocolInfo,
+                    Size = file.SizeInBytes.ToString(CultureInfo.InvariantCulture),
+
+                    // A renderer reads these three to show a running time and to drive its seek bar.
+                    // Without duration most televisions show no length and either disable scrubbing
+                    // or guess at it, and the reference emits all three - so their absence was a
+                    // wire divergence, not a simplification.
+                    Duration = file.Duration is { } duration
+                        ? BrowseRequest.FormatDuration(duration)
+                        : null,
+                    Resolution = FormatResolution(file.Width, file.Height),
+                    Bitrate = FormatBitrate(file.Bitrate),
+
+                    // Both are named in the Browse filter an LG sends, alongside res@resolution and
+                    // res@bitrate, and the reference emits both - so their absence was a wire
+                    // divergence rather than a simplification. They were declared on DidlResource
+                    // from the start and never assigned by anything.
+                    AudioChannels = FormatCount(file.AudioChannels),
+                    SampleFrequency = FormatCount(file.AudioSampleRate),
+                    Url = $"http://{endpoint}/fileserver/file/{file.PublicId}",
+                },
+            };
+
+            var captionUrl = AddSubtitleResources(resources, subtitles, endpoint, caption);
 
             return new DidlItem
             {
@@ -80,48 +148,32 @@ namespace DlnaServer.Host.Upnp.Control
                 ParentId = parentId,
                 Class = file.UpnpClass.ToUpnpClass(),
                 Title = ToXmlText(file.Title),
-                Date = file.FileCreatedUtc.ToString("O", CultureInfo.InvariantCulture),
-                Resources =
-                [
-                    new DidlResource
-                    {
-                        ProtocolInfo = DlnaProtocolInfo.ForResource(file.Mime, file.DlnaProfileName, file.Extension),
-                        Size = file.SizeInBytes.ToString(CultureInfo.InvariantCulture),
-
-                        // A renderer reads these three to show a running time and to drive its seek bar.
-                        // Without duration most televisions show no length and either disable scrubbing
-                        // or guess at it, and the reference emits all three - so their absence was a
-                        // wire divergence, not a simplification.
-                        Duration = file.Duration is { } duration
-                            ? BrowseRequest.FormatDuration(duration)
-                            : null,
-                        Resolution = FormatResolution(file.Width, file.Height),
-                        Bitrate = FormatBitrate(file.Bitrate),
-
-                        // Both are named in the Browse filter an LG sends, alongside res@resolution and
-                        // res@bitrate, and the reference emits both - so their absence was a wire
-                        // divergence rather than a simplification. They were declared on DidlResource
-                        // from the start and never assigned by anything.
-                        AudioChannels = FormatCount(file.AudioChannels),
-                        SampleFrequency = FormatCount(file.AudioSampleRate),
-                        Url = $"http://{endpoint}/fileserver/file/{file.PublicId}",
-                    },
-                    .. MapSubtitleResources(subtitles, endpoint),
-                ],
+                Date = properties.Date
+                    ? file.FileCreatedUtc.ToString("O", CultureInfo.InvariantCulture)
+                    : null,
+                Resources = resources,
                 VideoCodec = ToXmlTextOrNull(file.VideoCodec),
                 AudioCodec = ToXmlTextOrNull(file.AudioCodec),
-                ThumbnailResource = thumbnail is null
-                    ? null
-                    : new DidlResource
+                ThumbnailResource = thumbnail is { } preview
+                    ? new DidlResource
                     {
-                        ProtocolInfo = DlnaProtocolInfo.ForThumbnail(
-                            thumbnail.Mime,
-                            thumbnail.DlnaProfileName),
-                        Url = thumbnail.Url,
+                        ProtocolInfo = preview.ProtocolInfo,
+                        Url = preview.Url,
+                    }
+                    : null,
+                AlbumArtUri = properties.AlbumArt
+                    ? thumbnail?.Url
+                    : null,
+                Icon = properties.Icon
+                    ? thumbnail?.Url
+                    : null,
+                CaptionInfo = caption is null
+                    ? null
+                    : new DidlCaptionInfo
+                    {
+                        Type = BareLowerExtension(Path.GetExtension(caption.RelativePath.AsSpan())),
+                        Url = captionUrl ?? SubtitleUrl(endpoint, caption),
                     },
-                AlbumArtUri = thumbnail?.Url,
-                Icon = thumbnail?.Url,
-                CaptionInfo = MapCaptionInfo(subtitles, endpoint),
             };
         }
 
@@ -170,9 +222,7 @@ namespace DlnaServer.Host.Upnp.Control
         {
             ArgumentNullException.ThrowIfNull(subtitle);
 
-            var extension = Path.GetExtension(subtitle.RelativePath).TrimStart('.').ToLowerInvariant();
-
-            return $"http://{endpoint}/fileserver/subtitle/{subtitle.PublicId}.{extension}";
+            return SubtitleUrl(endpoint, subtitle.PublicId, Path.GetExtension(subtitle.RelativePath.AsSpan()));
         }
 
         /// <summary>
@@ -258,8 +308,7 @@ namespace DlnaServer.Host.Upnp.Control
             {
                 return new ThumbnailReference(
                     $"http://{endpoint}/fileserver/thumbnail/{thumbnailId}",
-                    DlnaMime.ImageJpeg,
-                    DlnaProtocolInfo.ThumbnailProfileName);
+                    DlnaProtocolInfo.ForThumbnail(DlnaMime.ImageJpeg, DlnaProtocolInfo.ThumbnailProfileName));
             }
 
             return file.Mime.ToMedia() switch
@@ -270,24 +319,21 @@ namespace DlnaServer.Host.Upnp.Control
                 // from the MIME rather than asserting a JPEG profile over it.
                 DlnaMedia.Image => new ThumbnailReference(
                     $"http://{endpoint}/fileserver/file/{file.PublicId}",
-                    file.Mime,
-                    DlnaProfileName: null),
+                    DlnaProtocolInfo.ForThumbnail(file.Mime, dlnaProfileName: null)),
                 DlnaMedia.Video => new ThumbnailReference(
                     $"http://{endpoint}/icon/fileMovie.jpg",
-                    DlnaMime.ImageJpeg,
-                    DlnaProtocolInfo.ThumbnailProfileName),
+                    DlnaProtocolInfo.ForThumbnail(DlnaMime.ImageJpeg, DlnaProtocolInfo.ThumbnailProfileName)),
                 DlnaMedia.Audio => new ThumbnailReference(
                     $"http://{endpoint}/icon/fileAudio.jpg",
-                    DlnaMime.ImageJpeg,
-                    DlnaProtocolInfo.ThumbnailProfileName),
+                    DlnaProtocolInfo.ForThumbnail(DlnaMime.ImageJpeg, DlnaProtocolInfo.ThumbnailProfileName)),
                 _ => null,
             };
         }
 
         /// <summary>
-        /// A preview URL together with what actually answers at it.
+        /// A preview URL together with the protocolInfo of what actually answers at it.
         /// </summary>
-        private sealed record ThumbnailReference(string Url, DlnaMime Mime, string? DlnaProfileName);
+        private readonly record struct ThumbnailReference(string Url, string ProtocolInfo);
 
         // Both dimensions or neither: a renderer handed "1920x" reads it as malformed and some drop the
         // whole res element rather than just the attribute.
@@ -409,43 +455,75 @@ namespace DlnaServer.Host.Upnp.Control
             return true;
         }
 
-        private static IEnumerable<DidlResource> MapSubtitleResources(
+        /// <returns>The URL given to <paramref name="caption"/>, when it is one of the subtitles added.</returns>
+        private static string? AddSubtitleResources(
+            List<DidlResource> resources,
             IReadOnlyList<SubtitleFileDto> subtitles,
-            string endpoint)
+            string endpoint,
+            SubtitleFileDto? caption)
         {
+            string? captionUrl = null;
             var mapped = 0;
 
-            foreach (var subtitle in subtitles)
+            for (var index = 0; index < subtitles.Count; index++)
             {
                 if (mapped == MaxSubtitleResources)
                 {
-                    yield break;
+                    break;
                 }
 
-                if (DlnaMimeCatalog.TryGetByFileExtension(Path.GetExtension(subtitle.RelativePath), out var mime))
+                var subtitle = subtitles[index];
+                var extension = Path.GetExtension(subtitle.RelativePath);
+
+                if (DlnaMimeCatalog.TryGetByFileExtension(extension, out var mime))
                 {
                     mapped++;
 
-                    yield return new DidlResource
+                    var url = SubtitleUrl(endpoint, subtitle.PublicId, extension);
+
+                    resources.Add(new DidlResource
                     {
                         ProtocolInfo = DlnaProtocolInfo.ForSubtitle(mime),
-                        Url = SubtitleUrl(endpoint, subtitle),
-                    };
+                        Url = url,
+                    });
+
+                    if (ReferenceEquals(subtitle, caption))
+                    {
+                        captionUrl = url;
+                    }
                 }
             }
+
+            return captionUrl;
         }
 
-        private static DidlCaptionInfo? MapCaptionInfo(IReadOnlyList<SubtitleFileDto> subtitles, string endpoint)
+        private static string SubtitleUrl(string endpoint, Guid publicId, ReadOnlySpan<char> extension)
         {
-            var chosen = PreferredCaption(subtitles);
+            Span<char> buffer = stackalloc char[ExtensionBufferLength];
 
-            return chosen is null
-                ? null
-                : new DidlCaptionInfo
-                {
-                    Type = Path.GetExtension(chosen.RelativePath).TrimStart('.').ToLowerInvariant(),
-                    Url = SubtitleUrl(endpoint, chosen),
-                };
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"http://{endpoint}/fileserver/subtitle/{publicId}.{LowerBare(extension, buffer)}");
+        }
+
+        private static string BareLowerExtension(ReadOnlySpan<char> extension)
+        {
+            Span<char> buffer = stackalloc char[ExtensionBufferLength];
+
+            return new string(LowerBare(extension, buffer));
+        }
+
+        // The extension without its dot, lower-cased into the buffer. An extension comes from a file name, so it is
+        // short; a longer one is lowered into an array of its own and still gets the same answer.
+        private static ReadOnlySpan<char> LowerBare(ReadOnlySpan<char> extension, Span<char> buffer)
+        {
+            var bare = extension.TrimStart('.');
+            var lowered = bare.Length <= buffer.Length
+                ? buffer
+                : new char[bare.Length];
+            var length = bare.ToLowerInvariant(lowered);
+
+            return lowered[..length];
         }
     }
 }

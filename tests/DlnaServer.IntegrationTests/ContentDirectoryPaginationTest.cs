@@ -84,6 +84,26 @@ namespace DlnaServer.IntegrationTests
                 "because a starting index of 3 with 2 containers begins at the second file");
         }
 
+        /// <summary>
+        /// A page tells its list's count only when it is short and not empty past the start.
+        /// </summary>
+        [TestCase(0, 32, 0, 0, TestName = "CountFromPage_AnEmptyListFromTheStart_IsZero")]
+        [TestCase(0, 32, 7, 7, TestName = "CountFromPage_AShortFirstPage_IsWhatItHolds")]
+        [TestCase(20, 32, 12, 32, TestName = "CountFromPage_AShortLaterPage_IsItsStartPlusWhatItHolds")]
+        [TestCase(0, 8, 8, null, TestName = "CountFromPage_AnExactFit_CannotTell")]
+        [TestCase(40, 32, 0, null, TestName = "CountFromPage_AnEmptyPagePastTheStart_CannotTell")]
+        [TestCase(0, 0, 0, null, TestName = "CountFromPage_NothingAskedFor_CannotTell")]
+        public void CountFromPage_TellsTheCountOnlyWhenThePageEndsTheList(int skip, int take, int returned, int? expected)
+        {
+            // Arrange
+            // Act
+            var count = ContentDirectoryService.CountFromPage(skip: skip, take: take, returned: returned);
+
+            // Assert
+            count.Should().Be(expected,
+                "because only a short page that is not empty past its start ends the list where it says");
+        }
+
         private static BrowseRequest CreateOptions(int startingIndex, int requestedCount)
         {
             return BrowseRequest.Parse(

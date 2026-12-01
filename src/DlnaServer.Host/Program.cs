@@ -12,6 +12,7 @@ using DlnaServer.Host.Hosting;
 using DlnaServer.Host.Indexing;
 using DlnaServer.Host.Uploads;
 using DlnaServer.Host.Upnp;
+using DlnaServer.Host.Upnp.Control;
 using DlnaServer.Media;
 using DlnaServer.Persistence;
 using DlnaServer.Upnp.Constants;
@@ -960,6 +961,10 @@ namespace DlnaServer.Host
             // advertises as that service's controlURL, so a renderer reaches it from the description
             // alone. All four are advertised, so all four must answer.
             var soapEncoder = new SoapEncoderOptions();
+
+            // Immediately in front of the ContentDirectory endpoint: answers Browse with SoapCore's own bytes but
+            // without its buffering encoder, and passes every other request on to it untouched (ADR 0053).
+            _ = app.UseMiddleware<BrowseSoapMiddleware>();
 
             _ = ((IApplicationBuilder)app).UseSoapEndpoint<IContentDirectoryService, CustomEnvelopeMessage>(
                 path: UpnpServices.ControlPath.ContentDirectory,

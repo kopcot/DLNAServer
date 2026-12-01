@@ -370,6 +370,28 @@ namespace DlnaServer.IntegrationTests
                 "because a renderer that probes first must be promised what the transfer then delivers");
         }
 
+        /// <summary>
+        /// The header is the feature list the same file's <c>res@protocolInfo</c> carries, without its transport
+        /// and MIME fields (ADR 0015).
+        /// </summary>
+        [Test]
+        public async Task GetFile_SendsTheContentFeaturesItsProtocolInfoAdvertised()
+        {
+            // Arrange
+            var path = Path.Combine(_root, "film.mkv");
+            await File.WriteAllBytesAsync(path, [1, 2, 3]);
+            var repository = new RecordingMediaFileRepository { File = CreateFile(path) };
+            var controller = CreateController(repository, new FakeContentResolver(), new FakeCache());
+
+            // Act
+            _ = await controller.GetFile(_fileId, cancellationToken: CancellationToken.None);
+
+            // Assert
+            controller.HttpContext.Response.Headers[DlnaResponseHeaders.ContentFeatures].ToString().Should().Be(
+                "DLNA.ORG_PN=MATROSKA;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=21F00000000000000000000000000000",
+                "because a renderer compares the header with the protocolInfo it browsed, field for field");
+        }
+
         private static SubtitleFileDto CreateSubtitle(MediaFileDto film, string relativePath)
         {
             return new SubtitleFileDto
