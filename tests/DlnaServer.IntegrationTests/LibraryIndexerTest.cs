@@ -32,6 +32,8 @@ namespace DlnaServer.IntegrationTests
         private const int UncoveredRemovalHeldBackEventId = 20;
         private const int OverrideSpentUnusedEventId = 22;
         private const int OverrideCutShortEventId = 24;
+        private const int TotalsDerivedEventId = 26;
+        private const int TotalsCountedEventId = 27;
         private const int OverrideStoppedByFailureEventId = 25;
 
         // MediaDirectoryRepository's: a source-folder listing left out a folder no longer configured.
@@ -212,6 +214,71 @@ namespace DlnaServer.IntegrationTests
             second.FilesAdded.Should().Be(0, "because nothing on disk changed between the two passes");
             second.TotalFiles.Should().Be(1, "because the existing row was kept, not duplicated");
             second.TotalDirectories.Should().Be(2, "because directories are resolved before being inserted");
+        }
+
+        /// <summary>
+        /// The end-of-pass totals come from the reconcile walks instead of two <c>COUNT(*)</c>, and must agree
+        /// with a real count after every kind of pass: a first fill, an arrival, a deletion, a rename and a
+        /// folder deletion whose cascade the walks cannot count, so that last one is counted instead.
+        /// </summary>
+        [Test]
+        public async Task IndexAsync_EveryKindOfPass_ReportsTheTotalsTheDatabaseHolds()
+        {
+            // Arrange
+            CreateFile(Path.Combine("movies", "film.mkv"), sizeInBytes: 100);
+            CreateFile(Path.Combine("movies", "second.mkv"), sizeInBytes: 101);
+            var doomedFolderFile = CreateFile(Path.Combine("old", "clip.mkv"), sizeInBytes: 102);
+            var passes = new List<(string Pass, LibraryIndexResult Result, int Files, int Directories, int[] EventIds)>();
+
+            async Task RunAsync(string pass)
+            {
+                var before = _logs.Entries.Count;
+                var result = await IndexAsync();
+                var eventIds = _logs.Entries.Skip(before)
+                    .Where(static entry => entry.Category == typeof(LibraryIndexer).FullName
+                        && entry.EventId.Id is TotalsDerivedEventId or TotalsCountedEventId)
+                    .Select(static entry => entry.EventId.Id)
+                    .ToArray();
+
+                passes.Add((
+                    pass,
+                    result,
+                    await Files().CountAsync(CancellationToken.None),
+                    await Directories().CountAsync(CancellationToken.None),
+                    eventIds));
+            }
+
+            // Act
+            await RunAsync("first fill");
+            CreateFile(Path.Combine("movies", "third.mkv"), sizeInBytes: 103);
+            await RunAsync("arrival");
+            File.Delete(Path.Combine(_mediaRoot, "movies", "second.mkv"));
+            await RunAsync("deletion");
+            Move(Path.Combine(_mediaRoot, "movies", "third.mkv"), Path.Combine(_mediaRoot, "movies", "renamed.mkv"));
+            await RunAsync("rename");
+            File.Delete(doomedFolderFile);
+            Directory.Delete(Path.Combine(_mediaRoot, "old"));
+            await RunAsync("folder deletion");
+
+            // Assert
+            foreach (var (pass, result, files, directories, _) in passes)
+            {
+                result.TotalFiles.Should().Be(files,
+                    $"because after the {pass} the reported file total is what the index holds");
+                result.TotalDirectories.Should().Be(directories,
+                    $"because after the {pass} the reported folder total is what the index holds");
+            }
+
+            passes.Select(static p => (p.Pass, p.EventIds.Single())).Should().Equal(
+                [
+                    ("first fill", TotalsDerivedEventId),
+                    ("arrival", TotalsDerivedEventId),
+                    ("deletion", TotalsDerivedEventId),
+                    ("rename", TotalsCountedEventId),
+                    ("folder deletion", TotalsCountedEventId),
+                ],
+                "because a pass whose walks saw everything takes its totals from them, and only a move or a "
+                + "folder delete, which the walks cannot count, falls back to counting");
         }
 
         [Test]

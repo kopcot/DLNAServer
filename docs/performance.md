@@ -75,3 +75,20 @@ With 90 % of the languages set to NULL, where the index is at its most selective
 **Browse reads a slimmer record than the rest of the server.** `MediaFileBrowseDto` carries the 21 columns a DIDL-Lite item is built from and leaves out the twelve no television sees - the processing stamps, suppression flags, failure counts, two dates, the cache flag and the embedded-subtitle `EXISTS`. Measured interleaved with a full-to-full control on 25,000 files, a Browse page of 32, 50 or 200 rows was about 24 % faster and allocated 42, 39 and 33 % less: 0.84 against 0.63 ms and 164 against 95 KB for 32 rows, on a Windows dev box ([history.md](history.md) section 6zv). The admin pages and `manage/*` JSON keep the full `MediaFileDto`; why the fourth copy of the projection is kept, and what not to report about it, is [ADR 0043](ADR/0043-browse-reads-a-slimmer-file-record.md).
 
 **`HasSubtitleTracks` is `Subtitles.Any()`**, one `EXISTS`, where `Count != 0` compiled to two `COUNT` subqueries. Measured interleaved with a `Count`-to-`Count` control in two runs, it was 2-4 % faster in every listing scenario, about 1 ms of 20-23 ms on the 1,000-row search. CA1860 is disabled on those three lines because it is an in-memory rule. The search page's *Has subtitles* filter still uses `Count`; it was left alone and not measured.
+
+**The pending-processing claim reads a partial index.** `GetPendingProcessingAsync` compares two columns of a row, which no plain index serves, so it walked `IX_Files_CreatedUtc` and fetched every row - each idle poll on a settled library, and again past the finished rows on every claim of a first fill. Since 2026-12-01 `IX_Files_PendingProcessing` holds only the rows the claim can return, and the claim's predicate is the index's filter word for word, the failure cap included as a literal, so SQLite can use it ([ADR 0051](ADR/0051-pending-claim-reads-a-partial-index.md), pinned by `PendingClaimIndexTest`). Measured on a throwaway 25,000-file database at the live NAS settings (`cache_size` 2 MB, `mmap_size` 8 MB, [ADR 0014](ADR/0014-nas-database-memory-settings-by-choice.md)), a fresh connection per run, medians of 41 runs of the SQL EF sends, on a Windows dev box:
+
+| Claim | before | after | control: conjunct, no index |
+| --- | --- | --- | --- |
+| Settled, no statistics | 76.3 ms | 0.85 ms | 76.4 ms |
+| Settled, after `ANALYZE` | 82.6 ms | 1.00 ms | 86.2 ms |
+| First fill, half done | 41.1 ms | 1.30 ms | 43.4 ms |
+| First fill, 90 % done | 65.8 ms | 1.15 ms | 59.0 ms |
+
+That table was taken with the first version of the query, which repeated the filter as a separate conjunct and kept the cap out of it. Keeping the cap out kept a file retired after three failures in the index, and on a box without ffmpeg every audio and video file retires: with 40 % and with all of 25,000 rows retired, after `ANALYZE`, the idle claim read 23.2 and 52.6 ms that way, and reads 0.44 and 0.41 ms with the cap in the filter and the index empty.
+
+The index costs about 17-21 % on a first fill's inserts: 25,000 rows in 500-row transactions took 1,634 and 2,702 ms with it against 1,346 and 2,304 ms without, in two interleaved builds. The idle poll's ceiling came down from 4 minutes to 30 seconds with it.
+
+**The connection pragmas run once per pooled connection.** EF opens and closes the connection around every command, and `SqlitePragmaInterceptor` used to send its eight-pragma script on every open. It now runs once per SQLite handle and settings instance. 500 point lookups through EF, interleaved, medians of ten rounds: 56.2 ms before and 42.6 ms after, about 27 microseconds a query (history section 6zy).
+
+**Small writes are one statement.** `MarkThumbnailNotApplicableAsync` (once per audio file on a first fill) and `MarkExcludedFromCacheAsync` are an `ExecuteUpdate` rather than a tracked load and a save, and `RecordProcessingFailureAsync` moves both failure counts in one `UPDATE`. The end-of-pass totals come from the reconcile walks rather than two `COUNT(*)`, except after a move or a folder delete; the file count had been 16 % of the NAS slow-query log.

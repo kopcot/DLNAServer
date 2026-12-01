@@ -32,6 +32,8 @@ Both can also be done from the admin pages: *Allow the next scan to remove them*
 
 **A restart no longer keeps the previous copy of the server, and its cache of served files, in memory.**
 
+**A file copied into an idle library gets its preview within half a minute of being picked up**, where it could wait up to four minutes. `logs/slowQuery.log` can now also show `Slow database read` lines, for a query that was quick to start but slow to read through; they are new, not a sign that anything got slower.
+
 Upgrading costs nothing: the index is kept and no rescan is needed.
 
 ## 2.0

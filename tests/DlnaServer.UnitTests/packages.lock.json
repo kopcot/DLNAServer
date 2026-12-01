@@ -339,7 +339,7 @@
       "dlnaserver.media": {
         "type": "Project",
         "dependencies": {
-          "DlnaServer.Core": "[1.1.1129, )",
+          "DlnaServer.Core": "[1.1.1130, )",
           "MetadataExtractor": "[2.9.3, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )",
@@ -352,7 +352,7 @@
       "dlnaserver.persistence": {
         "type": "Project",
         "dependencies": {
-          "DlnaServer.Core": "[1.1.1129, )",
+          "DlnaServer.Core": "[1.1.1130, )",
           "Microsoft.EntityFrameworkCore.Sqlite": "[9.0.23, )",
           "SQLitePCLRaw.lib.e_sqlite3": "[3.53.3, )"
         }
@@ -360,7 +360,7 @@
       "dlnaserver.upnp": {
         "type": "Project",
         "dependencies": {
-          "DlnaServer.Core": "[1.1.1129, )",
+          "DlnaServer.Core": "[1.1.1130, )",
           "SoapCore": "[1.2.1.18, )"
         }
       },

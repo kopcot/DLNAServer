@@ -4,7 +4,9 @@ using DlnaServer.Core.Contracts;
 using DlnaServer.Core.Dlna;
 using DlnaServer.Host.Indexing;
 using DlnaServer.Media.Processing;
+using DlnaServer.Persistence;
 using DlnaServer.Persistence.Repositories;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -189,23 +191,20 @@ namespace DlnaServer.IntegrationTests
         }
 
         /// <summary>
-        /// The idle wait holds at 15 s while work might still arrive, then doubles to a 4-minute cap.
+        /// The idle wait holds at 15 s while work might still arrive, then steps up to a 30-second cap.
         /// </summary>
         /// <remarks>
-        /// The fixed 15 s wait ran the pending-work query 5,760 times a day over a settled library, and
-        /// its predicate cannot use an index - so each pass walked all 25,504 rows and kept the whole
-        /// Files table hot, defeating the point of letting the disc spin down. The cap is a deliberate
-        /// trade: a new file can wait up to four minutes for its thumbnail on an idle server.
+        /// The cap was four minutes while each empty poll walked every row of Files. The partial index
+        /// IX_Files_PendingProcessing makes an empty poll read an empty index, so the cap came down to
+        /// 30 s on purpose (ADR 0051): a new file waits at most that long for its thumbnail on an idle server.
         /// </remarks>
         [TestCase(0, 15)]
         [TestCase(4, 15)]
         [TestCase(5, 30)]
-        [TestCase(6, 60)]
-        [TestCase(7, 120)]
-        [TestCase(8, 240)]
-        [TestCase(9, 240)]
-        [TestCase(5_000, 240)]
-        public void ResolveIdleDelay_HoldsThenDoublesToTheCap(int emptyPasses, int expectedSeconds)
+        [TestCase(6, 30)]
+        [TestCase(8, 30)]
+        [TestCase(5_000, 30)]
+        public void ResolveIdleDelay_HoldsThenStepsToTheCap(int emptyPasses, int expectedSeconds)
         {
             // Arrange
             var expected = TimeSpan.FromSeconds(expectedSeconds);
@@ -216,6 +215,35 @@ namespace DlnaServer.IntegrationTests
             // Assert
             delay.Should().Be(expected,
                 $"because {emptyPasses} consecutive empty pass(es) must wait {expectedSeconds}s before the next one");
+        }
+
+        /// <summary>
+        /// The failure cap written into the partial index's filter is the cap this service claims with.
+        /// </summary>
+        /// <remarks>
+        /// The claim emits the cap as a literal, and SQLite uses the index only when that text matches the
+        /// filter. A cap changed here alone would still claim correctly, but every poll would walk Files again.
+        /// </remarks>
+        [Test]
+        public void MaxFailureCount_IsTheCapInThePendingIndexFilter()
+        {
+            // Arrange
+            var contextOptions = new DbContextOptionsBuilder<DlnaDbContext>()
+                .UseSqlite("Data Source=:memory:")
+                .Options;
+            using var context = new DlnaDbContext(contextOptions);
+
+            // Act
+            var filter = context.Model.GetEntityTypes()
+                .SelectMany(static e => e.GetIndexes())
+                .Single(static i => i.GetDatabaseName() == "IX_Files_PendingProcessing")
+                .GetFilter();
+
+            // Assert
+            filter.Should().Contain($"\"MetadataFailureCount\" < {MediaProcessingHostedService.MaxFailureCount})",
+                "because the metadata half of the filter must retire rows at the cap the service claims with");
+            filter.Should().Contain($"\"ThumbnailFailureCount\" < {MediaProcessingHostedService.MaxFailureCount})",
+                "because the thumbnail half of the filter must retire rows at the cap the service claims with");
         }
 
         /// <summary>

@@ -174,7 +174,7 @@
       "dlnaserver.persistence": {
         "type": "Project",
         "dependencies": {
-          "DlnaServer.Core": "[1.1.1129, )",
+          "DlnaServer.Core": "[1.1.1130, )",
           "Microsoft.EntityFrameworkCore.Sqlite": "[9.0.23, )",
           "SQLitePCLRaw.lib.e_sqlite3": "[3.53.3, )"
         }

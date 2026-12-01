@@ -82,6 +82,31 @@ namespace DlnaServer.Persistence.Interceptors
             return base.NonQueryExecutedAsync(command, eventData, result, cancellationToken);
         }
 
+        // ReaderExecuted times a query only to its first row. A read whose cost is in its rows - a
+        // correlated subquery per row, a large search, a blob - finishes there in microseconds, so the
+        // reading half is timed here, against the same threshold, as a line of its own.
+        public override InterceptionResult DataReaderDisposing(
+            DbCommand command,
+            DataReaderDisposingEventData eventData,
+            InterceptionResult result)
+        {
+            ArgumentNullException.ThrowIfNull(eventData);
+
+            var thresholdMilliseconds = _options.CurrentValue.Database.SlowQueryThresholdInMilliseconds;
+            var elapsed = eventData.Duration.TotalMilliseconds;
+
+            if (thresholdMilliseconds > 0 && elapsed >= thresholdMilliseconds)
+            {
+                LogSlowRead(
+                    elapsed,
+                    thresholdMilliseconds,
+                    eventData.ReadCount,
+                    Summarise(eventData.Command.CommandText));
+            }
+
+            return base.DataReaderDisposing(command, eventData, result);
+        }
+
         private void Report(CommandExecutedEventData eventData)
         {
             var thresholdMilliseconds = _options.CurrentValue.Database.SlowQueryThresholdInMilliseconds;

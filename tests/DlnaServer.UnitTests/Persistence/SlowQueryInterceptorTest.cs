@@ -2,6 +2,7 @@ using DlnaServer.Core.Configuration;
 using DlnaServer.Persistence;
 using DlnaServer.Persistence.Interceptors;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 
@@ -78,9 +79,93 @@ namespace DlnaServer.UnitTests.Persistence
                     "because the entry carries the command text, tag included, collapsed to one line");
         }
 
+        /// <summary>
+        /// A read whose cost is in its rows reaches its first row fast, so timing to the first row alone never
+        /// logged it. The first row costs nothing and each later row sleeps 100 ms, so the command reaches its
+        /// first row far under the 50 ms threshold and reading the other two takes about 200 ms.
+        /// </summary>
+        [Test]
+        public async Task DataReaderDisposing_ARowByRowSlowRead_IsLoggedAsASlowRead()
+        {
+            // Arrange
+            var logger = new RecordingLogger();
+
+            // Act
+            var values = await ReadThreeRowsAsync(
+                logger: logger,
+                slowRow: static value =>
+                {
+                    if (value > 1)
+                    {
+                        Thread.Sleep(100);
+                    }
+
+                    return value;
+                });
+
+            // Assert
+            values.Should().Equal([1L, 2L, 3L], "because the interceptor observes the read and never changes its rows");
+            logger.EventIds.Should().Equal([2],
+                "because only the reading half crossed the threshold: the first row came without any sleep");
+            logger.Messages[0].Should().StartWith("Slow database read:",
+                    "because a read slow in its rows is reported as a read, not as a slow command")
+                .And.Contain("4 read call(s)", "because the line says how often the reader was advanced: three rows and the end")
+                .And.Contain("-- test", "because the entry carries the command's tag");
+        }
+
+        /// <summary>
+        /// The other way round: a command slow to its first row and quick to read after it is a slow command
+        /// only. The time before the first row is EventId 1's and must not be reported twice.
+        /// </summary>
+        [Test]
+        public async Task DataReaderDisposing_ASlowFirstRowAndAQuickRead_IsLoggedAsASlowCommandOnly()
+        {
+            // Arrange
+            var logger = new RecordingLogger();
+
+            // Act
+            var values = await ReadThreeRowsAsync(
+                logger: logger,
+                slowRow: static value =>
+                {
+                    if (value == 1)
+                    {
+                        Thread.Sleep(100);
+                    }
+
+                    return value;
+                });
+
+            // Assert
+            values.Should().Equal([1L, 2L, 3L], "because the interceptor observes the read and never changes its rows");
+            logger.EventIds.Should().Equal([1],
+                "because the 100 ms is spent before the first row, which is the command's time, and the rows after "
+                + "it are read at once");
+        }
+
+        // A threshold of 50 ms, and a query over three rows whose every row goes through slowRow.
+        private static async Task<List<long>> ReadThreeRowsAsync(
+            RecordingLogger logger,
+            Func<long, long> slowRow)
+        {
+            using var database = new SqliteTestDatabase();
+            var options = new DlnaOptions();
+            options.Database.SlowQueryThresholdInMilliseconds = 50;
+            var interceptor = new SlowQueryInterceptor(new StaticOptionsMonitor<DlnaOptions>(options), logger);
+            await using var context = database.CreateContext(interceptor);
+            await context.Database.OpenConnectionAsync(CancellationToken.None);
+            ((SqliteConnection)context.Database.GetDbConnection()).CreateFunction("slow_row", slowRow);
+
+            return await context.Database
+                .SqlQueryRaw<long>("-- test\nSELECT slow_row(value) AS \"Value\" FROM json_each('[1,2,3]')")
+                .ToListAsync(CancellationToken.None);
+        }
+
         private sealed class RecordingLogger : ILogger<SlowQueryInterceptor>
         {
             public List<string> Messages { get; } = [];
+
+            public List<int> EventIds { get; } = [];
 
             public IDisposable? BeginScope<TState>(TState state)
                 where TState : notnull
@@ -101,6 +186,7 @@ namespace DlnaServer.UnitTests.Persistence
                 Func<TState, Exception?, string> formatter)
             {
                 Messages.Add(formatter(state, exception));
+                EventIds.Add(eventId.Id);
             }
         }
     }

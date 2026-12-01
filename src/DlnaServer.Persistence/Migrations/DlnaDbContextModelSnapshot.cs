@@ -236,6 +236,9 @@ namespace DlnaServer.Persistence.Migrations
 
                     b.HasIndex("DirectoryId", "Title");
 
+                    b.HasIndex(new[] { "CreatedUtc" }, "IX_Files_PendingProcessing")
+                        .HasFilter("(NOT (\"IsMetadataSuppressed\") AND (\"MetadataStamp\" <> \"ContentStamp\" OR \"MetadataStamp\" IS NULL) AND \"MetadataFailureCount\" < 3) OR (NOT (\"IsThumbnailSuppressed\") AND (\"ThumbnailStamp\" <> \"ContentStamp\" OR \"ThumbnailStamp\" IS NULL) AND \"ThumbnailFailureCount\" < 3)");
+
                     b.ToTable("Files", (string)null);
                 });
 

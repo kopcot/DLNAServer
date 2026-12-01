@@ -7,9 +7,21 @@ namespace DlnaServer.Persistence.Configurations
     internal sealed class MediaFileEntityConfiguration : EntityBaseConfiguration<MediaFileEntity>
     {
         /// <remarks>
-        /// <c>GetRecentlyAddedAsync</c> orders by it and <c>GetPendingProcessingAsync</c> filters on it.
+        /// <c>GetRecentlyAddedAsync</c> orders by it. <c>GetPendingProcessingAsync</c> orders by it too, but
+        /// through its own partial index, <see cref="PendingProcessingIndexName"/>.
         /// </remarks>
         protected override bool IsQueriedByCreatedUtc => true;
+
+        private const string PendingProcessingIndexName = "IX_Files_PendingProcessing";
+
+        // EF's own SQL for GetPendingProcessingAsync's predicate, without the table alias - SQLite uses a partial
+        // index only when a WHERE term matches its filter (ADR 0051, PendingClaimIndexTest). The 3 is the host's
+        // MaxFailureCount, so a retired row leaves the index; MediaProcessingHostedServiceTest ties the two.
+        private const string PendingProcessingFilter =
+            "(NOT (\"IsMetadataSuppressed\") AND (\"MetadataStamp\" <> \"ContentStamp\" OR \"MetadataStamp\" IS NULL)"
+            + " AND \"MetadataFailureCount\" < 3)"
+            + " OR (NOT (\"IsThumbnailSuppressed\") AND (\"ThumbnailStamp\" <> \"ContentStamp\" OR \"ThumbnailStamp\" IS NULL)"
+            + " AND \"ThumbnailFailureCount\" < 3)";
 
         protected override void ConfigureEntity(EntityTypeBuilder<MediaFileEntity> builder)
         {
@@ -76,6 +88,11 @@ namespace DlnaServer.Persistence.Configurations
             // and Extension was only ever written and projected, never filtered or ordered on.
             _ = builder.HasIndex(static e => new { e.DirectoryId, e.Title });
             _ = builder.HasIndex(static e => new { e.DirectoryId, e.FileCreatedUtc });
+
+            // Only the rows the pending claim can return, in the order it claims them, so a settled
+            // library's idle poll reads an empty index instead of every row of Files - ADR 0051.
+            _ = builder.HasIndex(static e => e.CreatedUtc, PendingProcessingIndexName)
+                .HasFilter(PendingProcessingFilter);
 
             _ = builder.HasOne(static e => e.Directory)
                 .WithMany(static e => e.Files)

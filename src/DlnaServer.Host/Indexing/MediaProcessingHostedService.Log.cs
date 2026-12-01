@@ -69,5 +69,16 @@ namespace DlnaServer.Host.Indexing
             Level = LogLevel.Warning,
             Message = "Releasing the index memory after a processing run failed; the collection still ran")]
         private partial void LogSettleFailed(Exception exception);
+
+        /// <summary>
+        /// Debug: a pass found nothing, and how long the loop now sleeps. Once per idle pass - every 15 s
+        /// for the first four, then every 30 s - so it is off unless someone is asking why a new file has no
+        /// preview yet.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 10,
+            Level = LogLevel.Debug,
+            Message = "No media pending; empty pass {EmptyPasses}, next look in {DelaySeconds} s")]
+        private partial void LogIdleWait(int emptyPasses, double delaySeconds);
     }
 }

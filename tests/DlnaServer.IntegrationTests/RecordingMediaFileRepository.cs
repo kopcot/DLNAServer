@@ -97,7 +97,10 @@ namespace DlnaServer.IntegrationTests
             return Task.CompletedTask;
         }
 
-        public Task MarkThumbnailNotApplicableAsync(Guid publicId, CancellationToken cancellationToken = default)
+        public Task MarkThumbnailNotApplicableAsync(
+            Guid publicId,
+            string claimedContentStamp,
+            CancellationToken cancellationToken = default)
         {
             return Task.CompletedTask;
         }

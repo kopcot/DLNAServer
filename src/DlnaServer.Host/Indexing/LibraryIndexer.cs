@@ -164,6 +164,11 @@ namespace DlnaServer.Host.Indexing
                 var removedDirectories = 0;
                 var unusable = FindUnusableSourceFolders(scanOptions.SourceFolders);
 
+                // What the two reconcile walks saw, for the end-of-pass totals, and why they cannot be trusted
+                // when they cannot - null when they can. See ResolveTotalsAsync.
+                (int Files, int Directories) walked = default;
+                string? countReason;
+
                 if (unusable.Count == 0)
                 {
                     var isSourceFolderFallback = DlnaOptionsDefaults.IsSourceFolderFallback(options.Library);
@@ -172,7 +177,7 @@ namespace DlnaServer.Host.Indexing
                     // Reconcile after adding, so a file that moved is re-added under its new path before the old
                     // row is removed - the alternative briefly drops it out of the library. Reconciliation then
                     // recognises the two halves as one file and carries the original row across.
-                    var (updated, movedOrRenamed, isHalted) = await ReconcileFilesAsync(
+                    var (updated, movedOrRenamed, isHalted, walkedFiles) = await ReconcileFilesAsync(
                         scanOptions.SourceFolders,
                         insertedPaths,
                         isSourceFolderFallback,
@@ -185,10 +190,12 @@ namespace DlnaServer.Host.Indexing
                     updatedFiles = updated + movedOrRenamed;
                     addedFiles -= movedOrRenamed;
 
+                    var walkedDirectories = 0;
+
                     // A source folder that turned unusable part-way stops every later stage that deletes too.
                     if (!isHalted)
                     {
-                        isHalted = await ReconcileDirectoriesAsync(
+                        (isHalted, walkedDirectories) = await ReconcileDirectoriesAsync(
                             scanOptions,
                             isSourceFolderFallback,
                             tallies,
@@ -258,15 +265,24 @@ namespace DlnaServer.Host.Indexing
                             LogSubtitlesLinked(linked, unlinked);
                         }
                     }
+
+                    walked = (walkedFiles - removedFiles, walkedDirectories);
+                    countReason = (isHalted, movedOrRenamed, removedDirectories) switch
+                    {
+                        (true, _, _) => "the pass halted",
+                        (_, > 0, _) => "files moved or were renamed",
+                        (_, _, > 0) => "folders were removed, which cascades",
+                        _ => null,
+                    };
                 }
                 else
                 {
                     overrideStopReason = "found a source folder unusable";
+                    countReason = "reconciliation was skipped";
                     LogReconcileSkipped(string.Join(", ", unusable));
                 }
 
-                var totalFiles = await _files.CountAsync(cancellationToken);
-                var totalDirectories = await _directories.CountAsync(cancellationToken);
+                var (totalFiles, totalDirectories) = await ResolveTotalsAsync(walked, countReason, cancellationToken);
 
                 LogScanFinished(
                     addedFiles,
@@ -463,7 +479,7 @@ namespace DlnaServer.Host.Indexing
         /// page included - once one has turned unusable. See <see cref="HasSourceFolderBecomeUnusable"/>.
         /// </para>
         /// </remarks>
-        private async Task<(int Updated, int MovedOrRenamed, bool IsHalted)> ReconcileFilesAsync(
+        private async Task<(int Updated, int MovedOrRenamed, bool IsHalted, int WalkedRows)> ReconcileFilesAsync(
             IReadOnlyList<string> sourceFolders,
             IReadOnlySet<string> insertedPaths,
             bool isSourceFolderFallback,
@@ -472,6 +488,7 @@ namespace DlnaServer.Host.Indexing
         {
             var updated = 0;
             var movedOrRenamed = 0;
+            var walkedRows = 0;
             string? cursor = null;
 
             // A moved row is visited again under its new path when that sorts after the cursor, and
@@ -491,6 +508,7 @@ namespace DlnaServer.Host.Indexing
                 }
 
                 cursor = page[^1].FullPath;
+                walkedRows += page.Count;
 
                 var missing = new List<IndexedFileDto>();
 
@@ -570,7 +588,7 @@ namespace DlnaServer.Host.Indexing
                 // before any of its "missing" rows are acted on.
                 if (missing.Count > 0 && HasSourceFolderBecomeUnusable(sourceFolders))
                 {
-                    return (updated, movedOrRenamed, true);
+                    return (updated, movedOrRenamed, true, walkedRows);
                 }
 
                 // Before anything is deleted: a row missing from its path is usually a deletion, but it
@@ -604,7 +622,7 @@ namespace DlnaServer.Host.Indexing
                 }
             }
 
-            return (updated, movedOrRenamed, false);
+            return (updated, movedOrRenamed, false, walkedRows);
         }
 
         /// <summary>
@@ -868,14 +886,17 @@ namespace DlnaServer.Host.Indexing
         /// rows, so collecting before the file deletes changes nothing it decides.
         /// </para>
         /// </remarks>
-        /// <returns><see langword="true"/> when a source folder turned unusable and the walk halted.</returns>
-        private async Task<bool> ReconcileDirectoriesAsync(
+        /// <returns>
+        /// Whether a source folder turned unusable and the walk halted, and how many folder rows it walked.
+        /// </returns>
+        private async Task<(bool IsHalted, int WalkedRows)> ReconcileDirectoriesAsync(
             LibraryScanRequest scanOptions,
             bool isSourceFolderFallback,
             RemovalTally[] tallies,
             CancellationToken cancellationToken)
         {
             var keptUncovered = 0;
+            var walkedRows = 0;
             string? cursor = null;
 
             while (true)
@@ -890,6 +911,7 @@ namespace DlnaServer.Host.Indexing
                 }
 
                 cursor = page[^1].FullPath;
+                walkedRows += page.Count;
 
                 var hasMissing = false;
 
@@ -921,7 +943,7 @@ namespace DlnaServer.Host.Indexing
                 // The same re-check as the file pass, and it matters more here: a directory delete cascades.
                 if (hasMissing && HasSourceFolderBecomeUnusable(scanOptions.SourceFolders))
                 {
-                    return true;
+                    return (true, walkedRows);
                 }
             }
 
@@ -930,7 +952,7 @@ namespace DlnaServer.Host.Indexing
                 LogFallbackKeptUncoveredFolders(string.Join(", ", scanOptions.SourceFolders), keptUncovered);
             }
 
-            return false;
+            return (false, walkedRows);
         }
 
         /// <summary>
@@ -1643,6 +1665,36 @@ namespace DlnaServer.Host.Indexing
             }
 
             return FileSystemDate.Resolve(info.CreationTimeUtc, info.LastWriteTimeUtc);
+        }
+
+        /// <summary>
+        /// The index's file and folder totals after the pass, for the "scan finished" line and the result.
+        /// </summary>
+        /// <remarks>
+        /// Taken from the two reconcile walks when they can be: the file walk read every row, the folder walk
+        /// every folder, and the pass then deleted exactly <c>removedFiles</c> rows of its own. That replaces
+        /// two <c>COUNT(*)</c> per pass - the file count was a cold read of the whole <c>PublicId</c> index, 65-136 ms
+        /// on the NAS and 16 % of its slow-query log. Counted instead whenever the walks cannot know the
+        /// answer: a skipped or halted reconcile, a move (its new row was walked and then merged away), and a
+        /// folder delete, whose cascade removes rows <c>ExecuteDelete</c> does not report.
+        /// </remarks>
+        private async Task<(int Files, int Directories)> ResolveTotalsAsync(
+            (int Files, int Directories) walked,
+            string? countReason,
+            CancellationToken cancellationToken)
+        {
+            if (countReason is null)
+            {
+                LogTotalsDerived(walked.Files, walked.Directories);
+                return walked;
+            }
+
+            LogTotalsCounted(countReason);
+
+            var files = await _files.CountAsync(cancellationToken);
+            var directories = await _directories.CountAsync(cancellationToken);
+
+            return (files, directories);
         }
 
         /// <summary>

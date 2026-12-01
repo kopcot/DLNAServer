@@ -1,6 +1,10 @@
+using DlnaServer.Core.Configuration;
 using DlnaServer.Core.Hosting;
 using DlnaServer.Persistence;
+using DlnaServer.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace DlnaServer.UnitTests.Persistence
 {
@@ -234,6 +238,70 @@ namespace DlnaServer.UnitTests.Persistence
                 .GetLastMachineNameAsync(CancellationToken.None);
             machineName.Should().Be("AFTER-REBUILD",
                 "because the rebuilt database is fully usable straight away");
+        }
+
+        /// <summary>
+        /// A deployment's database is one migration behind when this version arrives. The pending-claim index
+        /// must be added in place - the file opened, not rebuilt - so no rescan runs and no identifier changes.
+        /// </summary>
+        [Test]
+        public async Task InitializeAsync_ADatabaseBeforeThePendingIndex_UpgradesInPlaceAndKeepsItsRows()
+        {
+            // Arrange
+            Guid publicId;
+
+            await using (var seedContext = CreateContext())
+            {
+                await seedContext.GetService<IMigrator>().MigrateAsync("20261129153432_DropLanguageIndexes", CancellationToken.None);
+                var stored = await new MediaFileRepository(
+                        seedContext,
+                        new StaticOptionsMonitor<DlnaOptions>(new DlnaOptions()),
+                        new FixedFolderVisibility(hiddenFromListings: [], hiddenFromDelivery: []))
+                    .AddRangeAsync(
+                        files: [PersistenceTestData.CreateFile("/media/Film.mkv")],
+                        cancellationToken: CancellationToken.None);
+                publicId = stored[0].PublicId;
+            }
+
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+            // Act
+            await using var context = CreateContext();
+            var result = await new DatabaseInitializer(context, TimeProvider.System, new DatabaseResetSignal())
+                .InitializeAsync(CancellationToken.None);
+
+            // Assert
+            result.Outcome.Should().Be(DatabaseInitializationOutcome.Opened,
+                "because adding an index is an ordinary migration, never a reason to move the file aside");
+            result.MigrationsApplied.Should().Be(1, "because the database was exactly one migration behind");
+            result.CorruptFileBackupPath.Should().BeNull("because nothing was moved aside");
+
+            var kept = await context.Files.AsNoTracking().TagWith("test").SingleAsync(CancellationToken.None);
+            kept.PublicId.Should().Be(publicId,
+                "because the row survives the upgrade with its identifier, which televisions and links hold");
+
+            var indexes = await context.Database
+                .SqlQueryRaw<string>("-- test\nSELECT name AS \"Value\" FROM sqlite_master WHERE type = 'index' AND tbl_name = 'Files'")
+                .ToListAsync(CancellationToken.None);
+            indexes.Should().Contain("IX_Files_PendingProcessing", "because the upgrade is what adds the claim's index");
+        }
+
+        /// <summary>
+        /// The model matches the last migration's snapshot, so no model change ships without its migration.
+        /// </summary>
+        [Test]
+        public void Model_HasNoChangesTheMigrationsDoNotCarry()
+        {
+            // Arrange
+            using var context = CreateContext();
+
+            // Act
+            var hasPendingChanges = context.Database.HasPendingModelChanges();
+
+            // Assert
+            hasPendingChanges.Should().BeFalse(
+                "because a model edit without a migration - or a hand-edited snapshot that disagrees with it - "
+                + "would ship a schema that no deployed database is ever migrated to");
         }
 
         /// <summary>

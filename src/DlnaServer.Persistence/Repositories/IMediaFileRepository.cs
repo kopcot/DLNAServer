@@ -269,8 +269,12 @@ namespace DlnaServer.Persistence.Repositories
         /// <remarks>
         /// Audio files have no thumbnail of their own. Without this they match the pending query on
         /// every pass forever - which is what the reference did, re-examining them endlessly.
+        /// <para>
+        /// Conditional on <paramref name="claimedContentStamp"/>, like <see cref="SaveThumbnailAsync"/>: a file
+        /// whose content changed after it was claimed stays pending instead of being stamped current unseen.
+        /// </para>
         /// </remarks>
-        Task MarkThumbnailNotApplicableAsync(Guid publicId, CancellationToken cancellationToken = default);
+        Task MarkThumbnailNotApplicableAsync(Guid publicId, string claimedContentStamp, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Counts a failed attempt so a file that cannot be processed stops being retried on every pass.

@@ -52,7 +52,8 @@ byte is down, so a scan running mid-upload walks past it. The operator chooses p
 existing file is replaced or left alone, and the result page lists every file and what happened to it.
 
 The upload page prefills the folder last used - from a cookie, and from a row in `UploadDevices` keyed by
-the device when the cookie is gone. **Every file is also written to `logs/uploadSecurity.log`**: address,
+the device when the cookie is gone. The table keeps the 1,000 devices that uploaded most recently; a new
+device past that forgets the one that uploaded least recently, which only loses its prefilled folder. **Every file is also written to `logs/uploadSecurity.log`**: address,
 user agent, language, device, destination, name, size and outcome. That file exists for security review
 rather than diagnosis, which is why it records more about the sender than the feature needs.
 

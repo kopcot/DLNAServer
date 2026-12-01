@@ -238,5 +238,23 @@ namespace DlnaServer.Host.Indexing
             Message = "The removal the one-time override let past the removal limit was stopped part-way by a "
                 + "cancellation or a failure. The override is used up; arm it again if the rest really is gone")]
         private partial void LogOverrideStoppedByFailure(Exception exception);
+
+        /// <summary>
+        /// Debug: the end-of-pass totals came from the reconcile walks, so no <c>COUNT(*)</c> ran.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 26,
+            Level = LogLevel.Debug,
+            Message = "Index totals taken from the reconcile walks: {TotalFiles} file(s), {TotalDirectories} folder(s)")]
+        private partial void LogTotalsDerived(int totalFiles, int totalDirectories);
+
+        /// <summary>
+        /// Debug: the end-of-pass totals were counted, and why the walks could not supply them.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 27,
+            Level = LogLevel.Debug,
+            Message = "Index totals counted from the database because {Reason}")]
+        private partial void LogTotalsCounted(string reason);
     }
 }

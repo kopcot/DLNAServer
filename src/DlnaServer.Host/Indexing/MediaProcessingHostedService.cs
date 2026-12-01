@@ -58,24 +58,23 @@ namespace DlnaServer.Host.Indexing
         /// Attempts before a file is left alone. Without this a permanently unreadable file is retried
         /// on every pass forever.
         /// </summary>
-        private const int MaxFailureCount = 3;
+        /// <remarks>
+        /// <c>internal</c> so a test can tie it to the cap in <c>IX_Files_PendingProcessing</c>'s filter,
+        /// which must change with it - ADR 0051.
+        /// </remarks>
+        internal const int MaxFailureCount = 3;
 
         private static readonly TimeSpan _firstRetryDelay = TimeSpan.FromMinutes(5);
         private static readonly TimeSpan _laterRetryDelay = TimeSpan.FromMinutes(30);
 
         /// <summary>
-        /// Empty passes tolerated at <see cref="_idleDelay"/> before the wait starts doubling.
+        /// Empty passes tolerated at <see cref="_idleDelay"/> before the wait steps up to <see cref="_maxIdleDelay"/>.
         /// </summary>
         /// <remarks>
         /// Four, so the tail of a real workload - a batch that happens to find nothing while the indexer
         /// is still inserting - is not treated as an idle library.
         /// </remarks>
         private const int EmptyPassesBeforeBackoff = 4;
-
-        /// <summary>
-        /// Cap on the shift exponent, so a long-idle server cannot overflow it.
-        /// </summary>
-        private const int MaxDoublings = 16;
 
         private static readonly TimeSpan _idleDelay = TimeSpan.FromSeconds(15);
         private static readonly TimeSpan _busyDelay = TimeSpan.FromSeconds(1);
@@ -84,22 +83,19 @@ namespace DlnaServer.Host.Indexing
         /// Ceiling for the idle wait once it has backed off.
         /// </summary>
         /// <remarks>
-        /// A fixed 15 seconds meant a settled library ran <c>GetPendingProcessingAsync</c> 5,760 times a
-        /// day for nothing. Its predicate is
-        /// <c>MetadataStamp != ContentStamp OR ThumbnailStamp != ContentStamp</c> - neither column is
-        /// indexable - so every one of those passes walked all 25,504 rows, roughly 1,700 page touches
-        /// every fifteen seconds, forever. That keeps the whole <c>Files</c> table hot, which on a NAS is
-        /// the exact opposite of letting a disc spin down, and the acoustic goal is what the byte cache
-        /// exists to serve.
+        /// Thirty seconds, so a newly copied file on an idle server waits at most this long for its
+        /// thumbnail. The ceiling was four minutes while every empty poll walked all 25,504 rows of
+        /// <c>Files</c>: the pending predicate compares two columns, which no plain index serves. Since
+        /// <c>IX_Files_PendingProcessing</c> holds only the rows the claim can return, an empty poll reads
+        /// an empty index - a few pages, about 2,900 times a day at this ceiling - so the long wait bought
+        /// nothing and cost the operator minutes per arrival (ADR 0051).
         /// <para>
-        /// Four minutes is the trade being made, and it is a real one: on an otherwise idle server a
-        /// newly copied file can now wait this long for its thumbnail. The first pass that finds work
-        /// resets the wait to <see cref="_idleDelay"/> and then to <see cref="_busyDelay"/>, so a bulk
-        /// import pays the delay once rather than per file. Browsing and streaming are unaffected - they
-        /// never wait on this service.
+        /// The first pass that finds work resets the wait to <see cref="_idleDelay"/> and then to
+        /// <see cref="_busyDelay"/>, so a bulk import pays the delay once rather than per file. Browsing
+        /// and streaming are unaffected - they never wait on this service.
         /// </para>
         /// </remarks>
-        private static readonly TimeSpan _maxIdleDelay = TimeSpan.FromMinutes(4);
+        private static readonly TimeSpan _maxIdleDelay = TimeSpan.FromSeconds(30);
 
         /// <summary>
         /// Whether a run has done work that has not yet been settled.
@@ -185,14 +181,22 @@ namespace DlnaServer.Host.Indexing
                     }
 
                     // Back off when there is nothing to do, so an idle server is not waking constantly.
-                    // Geometric rather than fixed: see the remark on _maxIdleDelay for why a settled
-                    // library at a fixed 15 seconds was a measurable cost rather than a tidiness point.
-                    emptyPasses = processed == 0 ? emptyPasses + 1 : 0;
+                    // One step up to the ceiling the remark on _maxIdleDelay explains.
+                    TimeSpan delay;
 
-                    await Task.Delay(
-                        processed == 0 ? ResolveIdleDelay(emptyPasses) : _busyDelay,
-                        _timeProvider,
-                        stoppingToken);
+                    if (processed == 0)
+                    {
+                        emptyPasses++;
+                        delay = ResolveIdleDelay(emptyPasses);
+                        LogIdleWait(emptyPasses, delay.TotalSeconds);
+                    }
+                    else
+                    {
+                        emptyPasses = 0;
+                        delay = _busyDelay;
+                    }
+
+                    await Task.Delay(delay, _timeProvider, stoppingToken);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -202,9 +206,9 @@ namespace DlnaServer.Host.Indexing
         }
 
         /// <remarks>
-        /// Doubling by shifting the base delay, capped. <c>emptyPasses</c> is bounded by the cap check
-        /// rather than by the counter, so a server left idle for a week cannot overflow the shift - the
-        /// exponent is clamped before it is used.
+        /// <see cref="_idleDelay"/> for the first <see cref="EmptyPassesBeforeBackoff"/> empty passes, then
+        /// <see cref="_maxIdleDelay"/>. It used to double towards a four-minute ceiling; at a 30-second
+        /// ceiling the first doubling already reaches it, so a single step is the whole schedule.
         /// <para>
         /// <c>internal</c> rather than <c>private</c> so the curve can be asserted directly. The loop
         /// that calls it is a <c>BackgroundService</c> with a <c>TimeProvider</c>, and driving the whole
@@ -213,15 +217,9 @@ namespace DlnaServer.Host.Indexing
         /// </remarks>
         internal static TimeSpan ResolveIdleDelay(int emptyPasses)
         {
-            if (emptyPasses <= EmptyPassesBeforeBackoff)
-            {
-                return _idleDelay;
-            }
-
-            var doublings = Math.Min(emptyPasses - EmptyPassesBeforeBackoff, MaxDoublings);
-            var delay = _idleDelay * (1 << doublings);
-
-            return delay > _maxIdleDelay ? _maxIdleDelay : delay;
+            return emptyPasses <= EmptyPassesBeforeBackoff
+                ? _idleDelay
+                : _maxIdleDelay;
         }
 
         /// <remarks>
@@ -515,7 +513,7 @@ namespace DlnaServer.Host.Indexing
                 // No thumbnail is wanted for this kind of file. Record the attempt so the pending query
                 // stops returning it - the reference left audio files pending forever for this reason.
                 // Never for a retired thumbnail: that is a failure on record, not "nothing to make".
-                await files.MarkThumbnailNotApplicableAsync(file.PublicId, cancellationToken);
+                await files.MarkThumbnailNotApplicableAsync(file.PublicId, file.ContentStamp, cancellationToken);
             }
 
             if (metadataFailed || thumbnailFailed)

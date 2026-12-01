@@ -1,3 +1,4 @@
+using System.Data.Common;
 using DlnaServer.Core.Contracts;
 using DlnaServer.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -5,15 +6,29 @@ using Microsoft.EntityFrameworkCore;
 namespace DlnaServer.Persistence.Repositories
 {
     /// <inheritdoc cref="IUploadDeviceRepository"/>
-    internal sealed class UploadDeviceRepository : IUploadDeviceRepository
+    internal sealed partial class UploadDeviceRepository : IUploadDeviceRepository
     {
+        /// <summary>
+        /// The most devices remembered. A row is one browser on one machine, and nothing else ever removed
+        /// one, so a LAN of changing addresses and browser updates grew the table without end.
+        /// </summary>
+        /// <remarks>
+        /// <c>internal</c> so a test can fill the table to the cap without a thousand uploads.
+        /// </remarks>
+        internal const int MaxDevices = 1_000;
+
         private readonly DlnaDbContext _dbContext;
         private readonly TimeProvider _timeProvider;
+        private readonly ILogger<UploadDeviceRepository> _logger;
 
-        public UploadDeviceRepository(DlnaDbContext dbContext, TimeProvider timeProvider)
+        public UploadDeviceRepository(
+            DlnaDbContext dbContext,
+            TimeProvider timeProvider,
+            ILogger<UploadDeviceRepository> logger)
         {
             _dbContext = dbContext;
             _timeProvider = timeProvider;
+            _logger = logger;
         }
 
         public Task<string?> GetLastDestinationAsync(
@@ -43,10 +58,11 @@ namespace DlnaServer.Persistence.Repositories
                 .TagWith(nameof(UploadDeviceRepository) + "." + nameof(RecordAsync))
                 .FirstOrDefaultAsync(d => d.Fingerprint == device.Fingerprint, cancellationToken);
             var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
+            UploadDeviceEntity? added = null;
 
             if (existing is null)
             {
-                _ = _dbContext.UploadDevices.Add(new UploadDeviceEntity
+                added = new UploadDeviceEntity
                 {
                     Fingerprint = device.Fingerprint,
                     RemoteAddress = device.RemoteAddress,
@@ -55,7 +71,8 @@ namespace DlnaServer.Persistence.Repositories
                     LastDestination = device.Destination,
                     LastUploadUtc = nowUtc,
                     UploadCount = device.FileCount,
-                });
+                };
+                _ = _dbContext.UploadDevices.Add(added);
             }
             else
             {
@@ -70,6 +87,51 @@ namespace DlnaServer.Persistence.Repositories
             }
 
             _ = await _dbContext.SaveChangesSurfacingDbExceptionAsync(cancellationToken);
+
+            // Only an insert can take the table past the cap, so only an insert pays for the check.
+            if (added is not null)
+            {
+                await EvictBeyondCapAsync(added.Id, cancellationToken);
+            }
+        }
+
+        /// <summary>
+        /// Deletes the devices that uploaded least recently, keeping <paramref name="savedId"/> and the newest
+        /// others up to <see cref="MaxDevices"/> in all.
+        /// </summary>
+        /// <remarks>
+        /// The forgotten device loses only its prefilled folder, which its own cookie still remembers;
+        /// <c>logs/uploadSecurity.log</c> keeps the record of who uploaded what. The row key breaks a tie, so
+        /// two devices stamped in the same tick are kept or dropped in a fixed order. The device just saved is
+        /// never a candidate, whatever the clock says, and a failure here is logged rather than thrown: the
+        /// device is already remembered, and the next new device runs the same delete again.
+        /// </remarks>
+        private async Task EvictBeyondCapAsync(
+            int savedId,
+            CancellationToken cancellationToken)
+        {
+            int evicted;
+
+            try
+            {
+                evicted = await _dbContext.UploadDevices
+                    .Where(d => d.Id != savedId)
+                    .OrderByDescending(static d => d.LastUploadUtc)
+                    .ThenByDescending(static d => d.Id)
+                    .Skip(MaxDevices - 1)
+                    .TagWith(nameof(UploadDeviceRepository) + "." + nameof(EvictBeyondCapAsync))
+                    .ExecuteDeleteAsync(cancellationToken);
+            }
+            catch (DbException exception)
+            {
+                LogEvictionFailed(MaxDevices, exception);
+                return;
+            }
+
+            if (evicted > 0)
+            {
+                LogDevicesEvicted(evicted, MaxDevices);
+            }
         }
     }
 }

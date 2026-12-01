@@ -1,3 +1,4 @@
+using System.Data.Common;
 using DlnaServer.Core.Contracts;
 using DlnaServer.Core.Contracts.Processing;
 using DlnaServer.Core.Dlna;
@@ -8,6 +9,7 @@ using DlnaServer.Core.Configuration;
 using DlnaServer.Persistence;
 using DlnaServer.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DlnaServer.UnitTests.Persistence
@@ -235,6 +237,229 @@ namespace DlnaServer.UnitTests.Persistence
                 ["/media/changed.mkv", "/media/new.mkv"],
                 "because a file is pending when its content changed or was never processed, "
                 + "and a repeatedly failing file must stop being retried");
+        }
+
+        [Test]
+        public async Task MarkThumbnailNotApplicableAsync_CopiesTheContentStampAndNothingElse()
+        {
+            // Arrange
+            var capture = new CommandCapture();
+            await using var context = _database.CreateContext(capture);
+            var repository = CreateRepository(context);
+            var stored = await repository.AddRangeAsync(
+                files: [CreateFile("/media/music/Song.mp3"), CreateFile("/media/music/Other.mp3")],
+                cancellationToken: CancellationToken.None);
+            var song = stored.Single(static f => f.Title == "Song");
+            var readsBefore = capture.ReadCount;
+
+            // Act
+            await repository.MarkThumbnailNotApplicableAsync(
+                publicId: song.PublicId,
+                claimedContentStamp: song.ContentStamp,
+                cancellationToken: CancellationToken.None);
+            await repository.MarkThumbnailNotApplicableAsync(
+                publicId: Guid.NewGuid(),
+                claimedContentStamp: song.ContentStamp,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            capture.UpdateCount.Should().Be(2, "because each call is one UPDATE, and an unknown file matches nothing");
+            capture.ReadCount.Should().Be(readsBefore, "because the row is not loaded first - once per audio file on a first fill");
+            var rows = await context.Files.AsNoTracking().TagWith("test").ToListAsync(CancellationToken.None);
+            var marked = rows.Single(static f => f.Title == "Song");
+            var other = rows.Single(static f => f.Title == "Other");
+            marked.ThumbnailStamp.Should().Be(marked.ContentStamp,
+                "because a file with no image to make is current for thumbnails once its stamp matches its content");
+            marked.MetadataStamp.Should().BeNull("because only the thumbnail half is marked");
+            other.ThumbnailStamp.Should().BeNull("because only the named file is marked, and an unknown one is a no-op");
+        }
+
+        [Test]
+        public async Task MarkThumbnailNotApplicableAsync_TheContentChangedSinceTheClaim_LeavesTheFilePending()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepository(context);
+            var stored = await repository.AddRangeAsync(
+                files: [CreateFile("/media/music/Song.mp3")],
+                cancellationToken: CancellationToken.None);
+            var claimed = stored[0];
+
+            _ = await context.Files
+                .Where(f => f.PublicId == claimed.PublicId)
+                .TagWith("test")
+                .ExecuteUpdateAsync(
+                    static setters => setters.SetProperty(static f => f.ContentStamp, "changed-after-the-claim"),
+                    CancellationToken.None);
+
+            // Act
+            await repository.MarkThumbnailNotApplicableAsync(
+                publicId: claimed.PublicId,
+                claimedContentStamp: claimed.ContentStamp,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            var row = await context.Files.AsNoTracking().TagWith("test").SingleAsync(CancellationToken.None);
+            row.ThumbnailStamp.Should().BeNull(
+                "because a file whose content changed after it was claimed must stay pending, not be stamped "
+                + "current for content nobody looked at");
+        }
+
+        [Test]
+        public async Task RecordProcessingFailureAsync_BothHalvesFailed_CountsBothInOneStatement()
+        {
+            // Arrange
+            await using (var seeding = _database.CreateContext())
+            {
+                _ = await CreateRepository(seeding).AddRangeAsync(
+                    files: [CreateFile("/media/broken.mkv")],
+                    cancellationToken: CancellationToken.None);
+            }
+
+            var capture = new CommandCapture();
+            await using var context = _database.CreateContext(capture);
+            var repository = CreateRepository(context);
+            var publicId = await PublicIdOfAsync(repository, "/media/broken.mkv");
+
+            // Act
+            await repository.RecordProcessingFailureAsync(
+                publicId: publicId,
+                metadataFailed: true,
+                thumbnailFailed: true,
+                cancellationToken: CancellationToken.None);
+            var afterBoth = capture.UpdateCount;
+            await repository.RecordProcessingFailureAsync(
+                publicId: publicId,
+                metadataFailed: true,
+                thumbnailFailed: false,
+                cancellationToken: CancellationToken.None);
+            await repository.RecordProcessingFailureAsync(
+                publicId: publicId,
+                metadataFailed: false,
+                thumbnailFailed: false,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            afterBoth.Should().Be(1, "because both counts move in one UPDATE, not one statement per half");
+            capture.UpdateCount.Should().Be(2, "because a call where nothing failed sends no statement at all");
+            var row = await context.Files.AsNoTracking().TagWith("test").SingleAsync(CancellationToken.None);
+            row.MetadataFailureCount.Should().Be(2, "because metadata failed in both calls that reported a failure");
+            row.ThumbnailFailureCount.Should().Be(1, "because a half that did not fail keeps its count");
+        }
+
+        [Test]
+        public async Task RecordProcessingFailureAsync_RecordedConcurrently_LosesNoIncrement()
+        {
+            // Arrange
+            await using (var seeding = _database.CreateContext())
+            {
+                _ = await CreateRepository(seeding).AddRangeAsync(
+                    files: [CreateFile("/media/broken.mkv")],
+                    cancellationToken: CancellationToken.None);
+            }
+
+            Guid publicId;
+
+            await using (var lookup = _database.CreateContext())
+            {
+                publicId = await PublicIdOfAsync(CreateRepository(lookup), "/media/broken.mkv");
+            }
+
+            // Act
+            await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
+            {
+                await using var context = _database.CreateContext();
+                await CreateRepository(context).RecordProcessingFailureAsync(
+                    publicId: publicId,
+                    metadataFailed: true,
+                    thumbnailFailed: true,
+                    cancellationToken: CancellationToken.None);
+            }));
+
+            // Assert
+            await using var check = _database.CreateContext();
+            var row = await check.Files.AsNoTracking().TagWith("test").SingleAsync(CancellationToken.None);
+            row.MetadataFailureCount.Should().Be(8, "because the count is incremented in SQL, so no write overwrites another");
+            row.ThumbnailFailureCount.Should().Be(8, "because both halves move in the same statement");
+        }
+
+        [Test]
+        public async Task MarkExcludedFromCacheAsync_BarsTheNamedFileOnly()
+        {
+            // Arrange
+            var capture = new CommandCapture();
+            await using var context = _database.CreateContext(capture);
+            var repository = CreateRepository(context);
+            var stored = await repository.AddRangeAsync(
+                files: [CreateFile("/media/Huge.mkv"), CreateFile("/media/Small.mkv")],
+                cancellationToken: CancellationToken.None);
+            var huge = stored.Single(static f => f.Title == "Huge");
+            var readsBefore = capture.ReadCount;
+
+            // Act
+            await repository.MarkExcludedFromCacheAsync(publicId: huge.PublicId, cancellationToken: CancellationToken.None);
+            await repository.MarkExcludedFromCacheAsync(publicId: huge.PublicId, cancellationToken: CancellationToken.None);
+            await repository.MarkExcludedFromCacheAsync(publicId: Guid.NewGuid(), cancellationToken: CancellationToken.None);
+
+            // Assert
+            capture.UpdateCount.Should().Be(3, "because each call is one UPDATE, matching nothing when the file is barred or unknown");
+            capture.ReadCount.Should().Be(readsBefore, "because the row is not loaded first to test the flag");
+            var rows = await context.Files.AsNoTracking().TagWith("test").ToListAsync(CancellationToken.None);
+            rows.Single(static f => f.Title == "Huge").IsExcludedFromCache.Should().BeTrue(
+                "because the byte cache gave up on it, and a second report leaves it barred");
+            rows.Single(static f => f.Title == "Small").IsExcludedFromCache.Should().BeFalse(
+                "because only the named file is barred, and an unknown one is a no-op");
+        }
+
+        [Test]
+        public async Task GetPlayableNeighboursAsync_TiedTitles_WalkTheFolderPageOrder()
+        {
+            // Arrange
+            var capture = new CommandCapture();
+            await using var context = _database.CreateContext(capture);
+            var repository = CreateRepository(context);
+            var folders = await CreateDirectoryRepository(context).AddRangeAsync(
+                directories: [CreateDirectory("/media/Films", "Films", depth: 2, isSourceRoot: false)],
+                cancellationToken: CancellationToken.None);
+            var directoryId = folders[0].PublicId;
+            _ = await repository.AddRangeAsync(
+                files:
+                [
+                    CreateFile("/media/Films/Film.mp4") with { DirectoryPublicId = directoryId, Mime = DlnaMime.VideoMp4 },
+                    CreateFile("/media/Films/Alpha.mkv") with { DirectoryPublicId = directoryId },
+                    CreateFile("/media/Films/Film.mkv") with { DirectoryPublicId = directoryId },
+                ],
+                cancellationToken: CancellationToken.None);
+            var page = await repository.GetBrowseByDirectoryPageAsync(
+                directoryPublicId: directoryId,
+                skip: 0,
+                take: 10,
+                sortByDate: false,
+                descending: false,
+                cancellationToken: CancellationToken.None);
+
+            // Act
+            var walked = new List<Guid> { page[0].PublicId };
+
+            while (true)
+            {
+                var neighbours = await repository.GetPlayableNeighboursAsync(directoryId, walked[^1], CancellationToken.None);
+
+                if (neighbours.NextPublicId is not { } next)
+                {
+                    break;
+                }
+
+                walked.Add(next);
+            }
+
+            // Assert
+            walked.Should().Equal(page.Select(static f => f.PublicId),
+                "because Next must step through the folder in the order its listing shows, ties included");
+            capture.ReadTextOf(nameof(MediaFileRepository.GetPlayableNeighboursAsync)).Should().Contain(
+                "ORDER BY \"f\".\"Title\", \"f\".\"Id\"",
+                "because the neighbours take the folder page's total order from OrderFolderFiles, row key tiebreak "
+                + "included, rather than relying on SQLite returning tied titles in rowid order");
         }
 
         [Test]
@@ -1123,7 +1348,8 @@ namespace DlnaServer.UnitTests.Persistence
             var song = await repository.GetByPathAsync("/media/music/Song.mkv", CancellationToken.None);
 
             await repository.MarkThumbnailNotApplicableAsync(
-                song!.PublicId,
+                publicId: song!.PublicId,
+                claimedContentStamp: song.ContentStamp,
                 cancellationToken: CancellationToken.None);
 
             // Act
@@ -3958,5 +4184,36 @@ namespace DlnaServer.UnitTests.Persistence
                     "because the delete and the re-queue are one transaction, so a failed re-queue keeps the tags");
         }
 
+        /// <summary>
+        /// Counts the <c>ExecuteUpdate</c> statements a context sends and keeps the text of every read, so a
+        /// test can pin how many statements a write takes and what a read orders by.
+        /// </summary>
+        private sealed class CommandCapture : DbCommandInterceptor
+        {
+            private readonly List<string> _reads = [];
+
+            public int UpdateCount { get; private set; }
+
+            public int ReadCount => _reads.Count;
+
+            public string ReadTextOf(string methodName)
+            {
+                return _reads.First(text => text.StartsWith("-- " + nameof(MediaFileRepository) + "." + methodName, StringComparison.Ordinal));
+            }
+
+            public override DbCommand CommandInitialized(CommandEndEventData eventData, DbCommand result)
+            {
+                if (eventData.CommandSource == CommandSource.ExecuteUpdate)
+                {
+                    UpdateCount++;
+                }
+                else if (eventData.CommandSource == CommandSource.LinqQuery)
+                {
+                    _reads.Add(result.CommandText);
+                }
+
+                return result;
+            }
+        }
     }
 }

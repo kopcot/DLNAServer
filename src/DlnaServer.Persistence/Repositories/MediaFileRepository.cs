@@ -309,15 +309,15 @@ namespace DlnaServer.Persistence.Repositories
             // Two columns, not a MediaFileDto. Deliberately NOT composed over ProjectFiles: that
             // projection carries correlated subqueries for duration and the audio stream, and narrowing
             // it afterwards is not guaranteed to remove them from the emitted SQL. Same predicate, same
-            // hidden-path filter and same ordering, so the sequence the buttons walk is unchanged.
+            // hidden-path filter, and the folder page's own order through OrderFolderFiles - title, then the
+            // row key for a tie - so the buttons walk exactly the sequence the listing shows (ADR 0043).
             //
             // `!= null` rather than `is null`: the latter is a compile error inside an expression tree.
             IQueryable<MediaFileEntity> query = _dbContext.Files
                 .AsNoTracking()
                 .Where(f => f.Directory != null && f.Directory.PublicId == directoryPublicId);
 
-            var siblings = await ExcludeHidden(query)
-                .OrderBy(static f => f.Title)
+            var siblings = await OrderFolderFiles(ExcludeHidden(query), sortByDate: false, descending: false)
                 .Select(static f => new { f.PublicId, f.Mime })
                 .TagWith(nameof(MediaFileRepository) + "." + nameof(GetPlayableNeighboursAsync))
                 .ToListAsync(cancellationToken);
@@ -390,10 +390,17 @@ namespace DlnaServer.Persistence.Repositories
             // ExcludeFolders alone, deliberately, and the one place the two kinds of hiding differ in this
             // direction: a temporarily hidden folder stays current, so it must still get its metadata and
             // its thumbnails - otherwise revealing it would show a wall of blank tiles until a later pass.
+            // The predicate is the filter of the partial index IX_Files_PendingProcessing, word for word as EF
+            // emits it, the cap as a literal so the match is textual, because SQLite uses a partial index only
+            // when a WHERE term matches its filter. See ADR 0051 and PendingClaimIndexTest.
             var pending = ProjectFiles(
                 f =>
-                    (!f.IsMetadataSuppressed && f.MetadataStamp != f.ContentStamp && f.MetadataFailureCount < maxFailureCount)
-                    || (!f.IsThumbnailSuppressed && f.ThumbnailStamp != f.ContentStamp && f.ThumbnailFailureCount < maxFailureCount),
+                    (!f.IsMetadataSuppressed
+                        && f.MetadataStamp != f.ContentStamp
+                        && f.MetadataFailureCount < EF.Constant(maxFailureCount))
+                    || (!f.IsThumbnailSuppressed
+                        && f.ThumbnailStamp != f.ContentStamp
+                        && f.ThumbnailFailureCount < EF.Constant(maxFailureCount)),
                 hiddenFolders: _options.CurrentValue.Library.ExcludeFolders);
 
             // Only while the row still carries a failure. Recreating, letting a file back in and a change
@@ -934,20 +941,19 @@ namespace DlnaServer.Persistence.Repositories
 
         public async Task MarkThumbnailNotApplicableAsync(
             Guid publicId,
+            string claimedContentStamp,
             CancellationToken cancellationToken = default)
         {
-            var entity = await _dbContext.Files
+            ArgumentException.ThrowIfNullOrWhiteSpace(claimedContentStamp);
+
+            // One UPDATE instead of a tracked load and a save: once per audio file on a first fill. Only while
+            // the row still holds the stamp that was claimed - the same guard as SaveThumbnailAsync.
+            _ = await _dbContext.Files
+                .Where(f => f.PublicId == publicId && f.ContentStamp == claimedContentStamp)
                 .TagWith(nameof(MediaFileRepository) + "." + nameof(MarkThumbnailNotApplicableAsync))
-                .FirstOrDefaultAsync(f => f.PublicId == publicId, cancellationToken);
-
-            if (entity is null)
-            {
-                return;
-            }
-
-            entity.ThumbnailStamp = entity.ContentStamp;
-
-            _ = await _dbContext.SaveChangesAsync(cancellationToken);
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(static f => f.ThumbnailStamp, claimedContentStamp),
+                    cancellationToken);
         }
 
         public async Task RecordProcessingFailureAsync(
@@ -961,43 +967,36 @@ namespace DlnaServer.Persistence.Repositories
             // this write used to be silently reverted: the reset set the count to 0, this wrote the stale
             // base + 1, and the file crossed MaxFailureCount and was never returned again while the UI
             // said it had been queued.
-            var files = _dbContext.Files.Where(f => f.PublicId == publicId);
-
-            if (metadataFailed)
+            if (!metadataFailed && !thumbnailFailed)
             {
-                _ = await files
-                    .TagWith(nameof(MediaFileRepository) + "." + nameof(RecordProcessingFailureAsync))
-                    .ExecuteUpdateAsync(
-                        setters => setters.SetProperty(f => f.MetadataFailureCount, f => f.MetadataFailureCount + 1),
-                        cancellationToken);
+                return;
             }
 
-            if (thumbnailFailed)
-            {
-                _ = await files
-                    .TagWith(nameof(MediaFileRepository) + "." + nameof(RecordProcessingFailureAsync))
-                    .ExecuteUpdateAsync(
-                        setters => setters.SetProperty(f => f.ThumbnailFailureCount, f => f.ThumbnailFailureCount + 1),
-                        cancellationToken);
-            }
+            // One statement for both halves: a half that did not fail adds 0, which leaves its count as it was.
+            var metadataIncrement = metadataFailed ? 1 : 0;
+            var thumbnailIncrement = thumbnailFailed ? 1 : 0;
+
+            _ = await _dbContext.Files
+                .Where(f => f.PublicId == publicId)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(RecordProcessingFailureAsync))
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(f => f.MetadataFailureCount, f => f.MetadataFailureCount + metadataIncrement)
+                        .SetProperty(f => f.ThumbnailFailureCount, f => f.ThumbnailFailureCount + thumbnailIncrement),
+                    cancellationToken);
         }
 
         public async Task MarkExcludedFromCacheAsync(
             Guid publicId,
             CancellationToken cancellationToken = default)
         {
-            var entity = await _dbContext.Files
+            // One UPDATE instead of a tracked load and a save; a row already barred matches nothing.
+            _ = await _dbContext.Files
+                .Where(f => f.PublicId == publicId && !f.IsExcludedFromCache)
                 .TagWith(nameof(MediaFileRepository) + "." + nameof(MarkExcludedFromCacheAsync))
-                .FirstOrDefaultAsync(f => f.PublicId == publicId, cancellationToken);
-
-            if (entity is null || entity.IsExcludedFromCache)
-            {
-                return;
-            }
-
-            entity.IsExcludedFromCache = true;
-
-            _ = await _dbContext.SaveChangesAsync(cancellationToken);
+                .ExecuteUpdateAsync(
+                    static setters => setters.SetProperty(static f => f.IsExcludedFromCache, static _ => true),
+                    cancellationToken);
         }
 
         public async Task<int> ResetCacheExclusionAsync(
