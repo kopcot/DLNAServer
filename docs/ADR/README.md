@@ -65,5 +65,6 @@ Every standing decision about this server lives here, one file per decision. Thi
 | [0047](0047-no-lazy-loaded-feature-modules.md) | No lazy-loaded feature modules | Accepted | 2026-11-30 |
 | [0048](0048-no-response-compression.md) | No response compression, on either port | Accepted | 2026-11-30 |
 | [0049](0049-no-ihttpclientfactory.md) | No `IHttpClientFactory`: the server makes no outgoing HTTP calls of its own | Accepted | 2026-11-30 |
+| [0050](0050-restart-releases-the-hot-reload-subscription-by-reflection.md) | A stopped host releases ASP.NET Core's hot-reload subscription by reflection, until .NET 10 | Accepted | 2026-12-01 |
 
 0035 is a catalogue rather than a single decision: every CI/CD failure the repository has had, with the run ids, the error, the fix commit and how to keep it from coming back. The decisions it led to are recorded in it and, where they have their own ADR, linked.

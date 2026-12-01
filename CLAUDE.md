@@ -26,7 +26,7 @@ question needs settling, and write nothing into it.
 > milestone status and checklists, the conventions and tooling traps that have cost time, and how to
 > resume. Read it before doing any work here, and update it as work completes.
 >
-> **Version `2.1.1130`.** Every change bumps the assembly version - the rule, and who may bump which part,
+> **Version `2.1.1201`.** Every change bumps the assembly version - the rule, and who may bump which part,
 > is in `docs/decisions.md` section 7 under "Assembly version". Each project carries its **own** `<Version>` -
 > under `src/` since 2026-09-23, the test projects too since 2026-09-26 - so bump only the projects the change
 > touched; `DlnaServer.Host` is the product version, and no other project tracks it. **`release-notes.md` is updated
@@ -41,8 +41,8 @@ question needs settling, and write nothing into it.
 >
 > **State.** Running on the NAS, working set 563.4 MB → **177.7 MB** after the memory pass and
 > **202.3 MB** read on 2026-11-30 after 12 h on `2.1.1129`, a television plays from it,
-> **1,369 tests at 0 warnings**, no vulnerable packages. **The NAS was last seen on `2.1.1129`**:
-> `http://192.168.1.200:26853/admin/about` reported `2.1.1129+c6e1e05` on 2026-11-30, deployed with
+> **1,373 tests at 0 warnings**, no vulnerable packages. **The NAS was last seen on `2.1.1129`**:
+> `http://192.168.1.200:26853/admin/about` reported `2.1.1129+c6e1e05` on 2026-11-30 (re-read 2026-12-01), deployed with
 > `NasBuild.sh` to `T:\apps\Dlna-server` on 2026-11-29 21:48 - so it is behind any later product
 > version. See "Where things stand" in docs/decisions.md section 8. Three `/review-all --full`
 > passes and a deduplication pass have run and everything they raised is closed except the items listed

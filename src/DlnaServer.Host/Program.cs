@@ -35,6 +35,9 @@ using DlnaServer.Core.Diagnostics;
 using DlnaServer.Core.Uploads;
 using DlnaServer.Core.Subtitles;
 
+// Serilog is imported above, so a bare ILogger would be ambiguous.
+using ILogger = Microsoft.Extensions.Logging.ILogger;
+
 namespace DlnaServer.Host
 {
     public static partial class Program
@@ -145,6 +148,10 @@ namespace DlnaServer.Host
         internal const string AppLogOutputTemplate =
             "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff} {Level:u3}] [{SourceContext}] [{TraceId}] {Message:lj}{NewLine}{Exception}";
 
+        // Internal ASP.NET Core 8 names, read by ReleaseHotReloadSubscription.
+        private const string HotReloadServiceTypeName = "Microsoft.AspNetCore.Components.Endpoints.HotReloadService";
+        private const string ClearCacheEventFieldName = "ClearCacheEvent";
+
         public static async Task Main(string[] args)
         {
             // Anchors config.json, dlna.sqlite and logs/ to the binaries rather than to wherever the
@@ -181,6 +188,71 @@ namespace DlnaServer.Host
             while (restartSignal.IsRestartRequested);
         }
 
+        /// <summary>
+        /// Drops what ASP.NET Core's static <c>HotReloadService.ClearCacheEvent</c> holds, so a host that has
+        /// stopped can be collected.
+        /// </summary>
+        /// <remarks>
+        /// <c>RazorComponentEndpointDataSource</c> subscribes to that event unconditionally in its constructor and
+        /// never unsubscribes, in ASP.NET Core 8 and 9 (10 no longer subscribes). The event is static, so it roots
+        /// the data source, its endpoint graph and through them the root service provider of every host the restart
+        /// loop builds - the served-bytes cache included. Nothing public removes the subscription and no switch
+        /// prevents it (the constructor does not look at <c>MetadataUpdater.IsSupported</c>), so the backing field
+        /// is cleared by reflection.
+        /// <para>
+        /// Clearing the field rather than removing handlers one by one is safe because the event is internal to
+        /// that assembly, whose only subscriber is the data source, and this runs once the host has stopped and
+        /// before the next one is built, when every subscriber left belongs to that host. Hot reload is not used by
+        /// a deployed server. A field that is not found logs a warning and leaves the leak in place rather than
+        /// failing the restart; <c>RestartReleasesHostTest</c> turns red if a servicing release moves it.
+        /// </para>
+        /// </remarks>
+        internal static void ReleaseHotReloadSubscription(ILogger logger)
+        {
+            var assembly = typeof(RazorComponentsEndpointRouteBuilderExtensions).Assembly;
+            var field = assembly
+                .GetType(HotReloadServiceTypeName)
+                ?.GetField(ClearCacheEventFieldName, BindingFlags.Static | BindingFlags.NonPublic);
+
+            if (field is null)
+            {
+                LogHotReloadSubscriptionNotFound(
+                    logger,
+                    HotReloadServiceTypeName,
+                    ClearCacheEventFieldName,
+                    assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+                        ?? "unknown");
+
+                return;
+            }
+
+            var handlerCount = (field.GetValue(null) as Delegate)?.GetInvocationList().Length ?? 0;
+
+            if (handlerCount == 0)
+            {
+                LogHotReloadSubscriptionEmpty(logger);
+
+                return;
+            }
+
+            field.SetValue(null, null);
+            LogHotReloadSubscriptionReleased(logger, handlerCount);
+        }
+
+        /// <summary>
+        /// Runs <see cref="ReleaseHotReloadSubscription"/> once <paramref name="lifetime"/> reports its host stopped.
+        /// </summary>
+        /// <remarks>
+        /// Must stay on the stopping host's own lifetime: ApplicationStopped fires after that host has stopped and
+        /// before it is disposed, so the line still reaches <c>app.log</c>, and before the restart loop builds the next
+        /// host, so every subscriber it clears belongs to the stopped one. After <c>RunAsync</c> is too late for the
+        /// log - it disposes the host, and the file sink with it, before it returns.
+        /// </remarks>
+        internal static void RegisterHotReloadRelease(IHostApplicationLifetime lifetime, ILogger logger)
+        {
+            _ = lifetime.ApplicationStopped.Register(() => ReleaseHotReloadSubscription(logger));
+        }
+
         // The number the About page shows - the informational version carries the leading zero of MonthDate.
         private static string ProductVersion()
         {
@@ -191,7 +263,7 @@ namespace DlnaServer.Host
                 ?? "unknown";
         }
 
-        private static WebApplication BuildApplication(
+        internal static WebApplication BuildApplication(
             string[] args,
             IRestartSignal restartSignal,
             IDatabaseResetSignal databaseResetSignal)
@@ -423,6 +495,7 @@ namespace DlnaServer.Host
             });
 
             var app = builder.Build();
+            RegisterHotReloadRelease(app.Lifetime, app.Logger);
 
             // The provider was built before logging existed, so it reports a re-read caused by an edit only from here.
             configurationFile.Logger = app.Services.GetRequiredService<ILogger<LastGoodJsonConfigurationProvider>>();

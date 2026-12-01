@@ -47,5 +47,11 @@ namespace DlnaServer.Host.Delivery.Caching
             Message = "Evicted '{FilePath}' because its content was rewritten. The cache is keyed by "
                 + "path, so without this the previous bytes were served until their own expiry.")]
         private partial void LogEvicted(string filePath);
+
+        [LoggerMessage(
+            EventId = 7,
+            Level = LogLevel.Debug,
+            Message = "Served-bytes cache disposed; {EntryCount} entr(ies) released")]
+        private partial void LogDisposed(int entryCount);
     }
 }

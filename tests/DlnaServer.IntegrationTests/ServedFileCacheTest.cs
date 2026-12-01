@@ -513,6 +513,41 @@ namespace DlnaServer.IntegrationTests
                 + "and nothing else here forces a full collection");
         }
 
+        [Test]
+        public void Dispose_WhileTheStoreIsStillReachable_ReleasesItsPayloads()
+        {
+            // Arrange
+            var cache = CreateCache(new FileCacheOptions());
+            var payload = StoreThumbnail(cache, Path.Combine(_root, "thumb.jpg"));
+            cache.Describe().EntryCount.Should().Be(1,
+                "because the payload must be held before disposing, or its collection proves nothing");
+
+            // Act
+            cache.Dispose();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+
+            // Assert
+            payload.IsAlive.Should().BeFalse(
+                "because a disposed store that something still roots, such as a previous host the hot-reload release "
+                + "could not free, must not keep the bytes it held");
+            GC.KeepAlive(cache);
+        }
+
+        [Test]
+        public void Dispose_CalledTwice_DoesNotThrow()
+        {
+            // Arrange
+            var cache = CreateCache(new FileCacheOptions());
+            cache.Dispose();
+
+            // Act
+            var act = cache.Dispose;
+
+            // Assert
+            act.Should().NotThrow(
+                "because Dispose may be called more than once, and the second call must not reach the disposed store");
+        }
+
         private static ServedFileCache CreateCache(FileCacheOptions fileCache)
         {
             var monitor = new StaticOptionsMonitor<DlnaOptions>(new DlnaOptions { FileCache = fileCache });
@@ -527,6 +562,17 @@ namespace DlnaServer.IntegrationTests
             var payload = new byte[4 * BytesPerMegabyte];
 
             cache.Store(path, CachedContentClass.Media, payload);
+
+            return new WeakReference(payload);
+        }
+
+        // A thumbnail rather than a film, so no eviction-triggered collection runs alongside the test's own.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static WeakReference StoreThumbnail(ServedFileCache cache, string path)
+        {
+            var payload = new byte[16 * 1024];
+
+            cache.Store(path, CachedContentClass.Thumbnail, payload);
 
             return new WeakReference(payload);
         }

@@ -375,13 +375,25 @@ namespace DlnaServer.Host.Delivery.Caching
 
         public void Dispose()
         {
+            // A second call would reach a disposed MemoryCache, whose Clear throws.
+            if (_isDisposed)
+            {
+                return;
+            }
+
             // Set before disposing, so a shared read still in flight sees it and skips Store rather than
             // calling CreateEntry on a disposed MemoryCache - which surfaced as an ObjectDisposedException
             // swallowed as an unobserved task exception, with no log line, on every shutdown that caught
             // a fill in progress.
             _isDisposed = true;
             _expiredSweep.Dispose();
+
+            // Emptied first: MemoryCache.Dispose leaves its entries in place, so anything still rooting this
+            // store - a previous host the hot-reload release could not free - would keep every payload.
+            var entryCount = _cache.Count;
+            _cache.Clear();
             _cache.Dispose();
+            LogDisposed(entryCount);
         }
 
         // Drops the in-flight marker once the shared read has genuinely finished, whatever happened to

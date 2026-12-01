@@ -30,6 +30,8 @@ Both can also be done from the admin pages: *Allow the next scan to remove them*
 
 **Each line in `logs/app.log` that belongs to a request now carries that request's id**, a 32-character code in square brackets between the part of the server that wrote the line and the message - the same id `logs/error.log` prints as `TraceId`, so the lines of one request can be found together in both files. Lines from scans and other background work show empty brackets, `[]`. Anything that reads `app.log` by column sees the new field.
 
+**A restart no longer keeps the previous copy of the server, and its cache of served files, in memory.**
+
 Upgrading costs nothing: the index is kept and no rescan is needed.
 
 ## 2.0
