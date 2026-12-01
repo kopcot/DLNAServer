@@ -60,17 +60,18 @@ namespace DlnaServer.Core.Delivery
         /// Reads a file into the cache and returns its bytes, or empty when it cannot be cached.
         /// </summary>
         /// <remarks>
-        /// An empty result means "not cached, serve it from the disc" - the file is missing, empty,
+        /// Empty content means "not cached, serve it from the disc" - the file is missing, empty,
         /// larger than <see cref="Core.Configuration.FileCacheOptions.MaxFileSizeInMegabytes"/>,
         /// unreadable, or caching is off. It is never an error the caller has to handle. Zero-length
-        /// files are rejected before being stored, so empty is unambiguous.
+        /// files are rejected before being stored, so empty is unambiguous. When the reason is that no
+        /// file exists, <see cref="ServedFileLoad.IsMissing"/> says so, and the caller need not look again.
         /// <para>
         /// Concurrent callers for the same path share one read: the first starts it and the rest await
         /// the same operation, so N simultaneous requests for one thumbnail cost one disc read and one
         /// allocation rather than N of each.
         /// </para>
         /// </remarks>
-        Task<ReadOnlyMemory<byte>> LoadAsync(
+        Task<ServedFileLoad> LoadAsync(
             string filePath,
             CachedContentClass contentClass,
             CancellationToken cancellationToken = default);

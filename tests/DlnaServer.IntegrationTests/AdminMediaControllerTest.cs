@@ -336,7 +336,7 @@ namespace DlnaServer.IntegrationTests
             return new AdminMediaController(
                 repository,
                 subtitles ?? new FakeSubtitleRepository(),
-                checker ?? new SubtitleFileChecker(new TemporaryFolderVisibility(options, TimeProvider.System), options),
+                checker ?? new SubtitleFileChecker(new TemporaryFolderVisibility(options, TimeProvider.System, NullLogger<TemporaryFolderVisibility>.Instance), options),
                 _cache,
                 new MediaContentResolver(_cache, new MediaCacheBacklog()),
                 NullLogger<AdminMediaController>.Instance)

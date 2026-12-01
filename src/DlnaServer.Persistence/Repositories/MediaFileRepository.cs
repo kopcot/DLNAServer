@@ -58,6 +58,39 @@ namespace DlnaServer.Persistence.Repositories
         }
 
         /// <remarks>
+        /// Hidden exactly as <see cref="GetByPublicIdAsync"/> is. Compiled only while nothing is hidden from
+        /// delivery: each hidden entry adds its own LIKE term, so a non-empty list changes the query's
+        /// shape and runs through LINQ instead - ADR 0052.
+        /// </remarks>
+        public Task<MediaFileDeliveryDto?> GetDeliveryByPublicIdAsync(
+            Guid publicId,
+            CancellationToken cancellationToken = default)
+        {
+            var hiddenFolders = _visibility.HiddenFromDelivery;
+
+            if (hiddenFolders.Count == 0)
+            {
+                return _deliveryByPublicId(_dbContext, publicId, cancellationToken);
+            }
+
+            return FilterFiles(f => f.PublicId == publicId, hiddenFolders)
+                .Select(_deliveryProjection)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetDeliveryByPublicIdAsync))
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        /// <remarks>
+        /// Hidden exactly as <see cref="GetByPublicIdAsync"/> is, so the answer is whether that read would
+        /// find the file.
+        /// </remarks>
+        public Task<bool> ExistsDeliverableAsync(Guid publicId, CancellationToken cancellationToken = default)
+        {
+            return FilterFiles(f => f.PublicId == publicId, _visibility.HiddenFromDelivery)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(ExistsDeliverableAsync))
+                .AnyAsync(cancellationToken);
+        }
+
+        /// <remarks>
         /// Hidden exactly as <see cref="GetByPublicIdAsync"/> is, so a television's <c>BrowseMetadata</c>
         /// and the stream it then asks for agree about whether the file exists.
         /// </remarks>
@@ -401,7 +434,7 @@ namespace DlnaServer.Persistence.Repositories
                     || (!f.IsThumbnailSuppressed
                         && f.ThumbnailStamp != f.ContentStamp
                         && f.ThumbnailFailureCount < EF.Constant(maxFailureCount)),
-                hiddenFolders: _options.CurrentValue.Library.ExcludeFolders);
+                hiddenFolders: HiddenPathQuery.AsEntries(_options.CurrentValue.Library.ExcludeFolders));
 
             // Only while the row still carries a failure. Recreating, letting a file back in and a change
             // of content all reset the counts, and none of those should wait out a retry delay.
@@ -1434,7 +1467,7 @@ namespace DlnaServer.Persistence.Repositories
         /// </summary>
         private IQueryable<MediaFileDto> ProjectFiles(
             Expression<Func<MediaFileEntity, bool>>? predicate = null,
-            IList<string>? hiddenFolders = null)
+            IReadOnlyList<string>? hiddenFolders = null)
         {
             return ProjectFiles(FilterFiles(predicate, hiddenFolders));
         }
@@ -1510,12 +1543,12 @@ namespace DlnaServer.Persistence.Repositories
         /// <paramref name="predicate"/>, with the files under <paramref name="hiddenFolders"/> left out.
         /// </summary>
         /// <remarks>
-        /// Shared by <see cref="ProjectFiles(Expression{Func{MediaFileEntity, bool}}, IList{string})"/> and
+        /// Shared by <see cref="ProjectFiles(Expression{Func{MediaFileEntity, bool}}, IReadOnlyList{string})"/> and
         /// the Browse reads so the two shapes cannot disagree about which rows exist.
         /// </remarks>
         private IQueryable<MediaFileEntity> FilterFiles(
             Expression<Func<MediaFileEntity, bool>>? predicate,
-            IList<string>? hiddenFolders)
+            IReadOnlyList<string>? hiddenFolders)
         {
             IQueryable<MediaFileEntity> query = _dbContext.Files.AsNoTracking();
 
@@ -1552,6 +1585,36 @@ namespace DlnaServer.Persistence.Repositories
                 (false, true) => files.OrderByDescending(static f => f.Title).ThenByDescending(static f => f.Id),
             };
         }
+
+        /// <summary>
+        /// The read projection for <see cref="MediaFileDeliveryDto"/>, a fifth hand-kept copy: the eight
+        /// columns a media request reads, and none of the joins or subqueries the full record needs.
+        /// </summary>
+        /// <remarks>
+        /// <c>MediaFileRepositoryTest</c> pins every member against the full record's, by name and type and
+        /// by value; ADR 0052 is why the copy exists.
+        /// </remarks>
+        private static readonly Expression<Func<MediaFileEntity, MediaFileDeliveryDto>> _deliveryProjection =
+            static f => new MediaFileDeliveryDto
+            {
+                PublicId = f.PublicId,
+                FullPath = f.FullPath,
+                Mime = f.Mime,
+                DlnaProfileName = f.DlnaProfileName,
+                Extension = f.Extension,
+                SizeInBytes = f.SizeInBytes,
+                IsExcludedFromCache = f.IsExcludedFromCache,
+                HasSubtitleFiles = f.SubtitleFiles.Any(static s => s.Source != SubtitleSource.Removed),
+            };
+
+        // Declared after _deliveryProjection, which it reads while the type initialiser runs.
+        private static readonly Func<DlnaDbContext, Guid, CancellationToken, Task<MediaFileDeliveryDto?>> _deliveryByPublicId =
+            EF.CompileAsyncQuery((DlnaDbContext context, Guid publicId, CancellationToken _) => context.Files
+                .AsNoTracking()
+                .Where(f => f.PublicId == publicId)
+                .Select(_deliveryProjection)
+                .TagWith(nameof(MediaFileRepository) + "." + nameof(GetDeliveryByPublicIdAsync))
+                .FirstOrDefault());
 
         /// <summary>
         /// The read projection for <see cref="MediaFileBrowseDto"/>, the fourth hand-kept copy of the file
@@ -1662,7 +1725,7 @@ namespace DlnaServer.Persistence.Repositories
 
             if (excludeFolders is { Count: > 0 })
             {
-                awaiting = HiddenPathQuery.ExcludeHiddenFiles(awaiting, excludeFolders);
+                awaiting = HiddenPathQuery.ExcludeHiddenFiles(awaiting, HiddenPathQuery.AsEntries(excludeFolders));
             }
 
             var awaitingRead = await awaiting

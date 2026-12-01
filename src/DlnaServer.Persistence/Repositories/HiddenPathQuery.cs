@@ -49,7 +49,7 @@ namespace DlnaServer.Persistence.Repositories
         /// </summary>
         internal static IQueryable<MediaFileEntity> ExcludeHiddenFiles(
             IQueryable<MediaFileEntity> query,
-            IList<string> excludedEntries)
+            IReadOnlyList<string> excludedEntries)
         {
             ArgumentNullException.ThrowIfNull(query);
             ArgumentNullException.ThrowIfNull(excludedEntries);
@@ -86,7 +86,7 @@ namespace DlnaServer.Persistence.Repositories
         /// </remarks>
         internal static IQueryable<MediaDirectoryEntity> ExcludeHiddenDirectories(
             IQueryable<MediaDirectoryEntity> query,
-            IList<string> excludedEntries)
+            IReadOnlyList<string> excludedEntries)
         {
             ArgumentNullException.ThrowIfNull(query);
             ArgumentNullException.ThrowIfNull(excludedEntries);
@@ -120,7 +120,7 @@ namespace DlnaServer.Persistence.Repositories
         /// </remarks>
         internal static IQueryable<ThumbnailEntity> ExcludeHiddenThumbnails(
             IQueryable<ThumbnailEntity> query,
-            IList<string> excludedEntries)
+            IReadOnlyList<string> excludedEntries)
         {
             ArgumentNullException.ThrowIfNull(query);
             ArgumentNullException.ThrowIfNull(excludedEntries);
@@ -163,11 +163,26 @@ namespace DlnaServer.Persistence.Repositories
                 .Replace("_", LikeEscape + "_", StringComparison.Ordinal);
         }
 
+        /// <summary>
+        /// The configured list as the entries the predicates take.
+        /// </summary>
+        /// <remarks>
+        /// <c>LibraryOptions</c> declares its lists as <see cref="IList{T}"/>, which does not convert to
+        /// <see cref="IReadOnlyList{T}"/>; the bound value is a <see cref="List{T}"/>, so this is the
+        /// instance itself and copies only for some other implementation.
+        /// </remarks>
+        internal static IReadOnlyList<string> AsEntries(IList<string> configured)
+        {
+            ArgumentNullException.ThrowIfNull(configured);
+
+            return configured as IReadOnlyList<string> ?? [.. configured];
+        }
+
         /// <remarks>
         /// Null for an entry that excludes nothing, so a caller skips it rather than emitting a pattern
         /// that would match every row or none.
         /// </remarks>
-        private static string? BuildPattern(string entry)
+        internal static string? BuildPattern(string entry)
         {
             if (string.IsNullOrWhiteSpace(entry))
             {

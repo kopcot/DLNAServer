@@ -72,6 +72,51 @@ namespace DlnaServer.IntegrationTests
                 "because a scan or the file watcher runs outside a request and has no trace id to print");
         }
 
+        /// <remarks>
+        /// app.log is buffered (history 6zz, M-73), so this is what keeps a running server's log readable:
+        /// a line must reach the file on the flush interval, not only when the logger is disposed.
+        /// </remarks>
+        [Test]
+        public async Task ALine_WhileTheLoggerIsStillOpen_ReachesTheFileWithinTheFlushInterval()
+        {
+            // Arrange
+            var logger = _factory.CreateLogger("Probe");
+            var deadline = DateTime.UtcNow + (Program.AppLogFlushInterval * 5);
+            var content = string.Empty;
+            Activity.Current = null;
+
+            // Act
+            _logScanFinished(logger, null);
+
+            while (!content.Contains("Scan finished", StringComparison.Ordinal) && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(50);
+                content = ReadOpenLog();
+            }
+
+            // Assert
+            content.Should().Contain("[Probe] [] Scan finished",
+                "because a buffered line must still be flushed while the server runs, within the interval");
+        }
+
+        // The sink holds the file open while the logger lives, so it is read with sharing allowed.
+        private string ReadOpenLog()
+        {
+            var files = Directory.Exists(_logFolder)
+                ? Directory.GetFiles(_logFolder)
+                : [];
+
+            if (files.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            using var stream = new FileStream(files[0], FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+
+            return reader.ReadToEnd();
+        }
+
         // The sink rolls daily, so the file carries the date in its name, as app20261130.log does.
         private string ReadLog()
         {

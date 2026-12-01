@@ -426,7 +426,7 @@ namespace DlnaServer.Persistence.Repositories
         /// </remarks>
         private IQueryable<MediaDirectoryEntity> ExcludeWithoutVisibleMedia(
             IQueryable<MediaDirectoryEntity> query,
-            IList<string> hiddenFolders)
+            IReadOnlyList<string> hiddenFolders)
         {
             var visibleFiles = HiddenPathQuery.ExcludeHiddenFiles(_dbContext.Files.AsNoTracking(), hiddenFolders);
 
@@ -501,7 +501,7 @@ namespace DlnaServer.Persistence.Repositories
         private IQueryable<MediaDirectoryDto> ProjectDirectories(
             Expression<Func<MediaDirectoryEntity, bool>>? predicate = null,
             bool listing = false,
-            IList<string>? hiddenFolders = null)
+            IReadOnlyList<string>? hiddenFolders = null)
         {
             IQueryable<MediaDirectoryEntity> query = _dbContext.Directories.AsNoTracking();
 

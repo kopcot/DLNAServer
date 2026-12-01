@@ -14,7 +14,7 @@ namespace DlnaServer.UnitTests
     /// </remarks>
     internal sealed class FixedFolderVisibility : ITemporaryFolderVisibility
     {
-        public FixedFolderVisibility(IList<string> hiddenFromListings, IList<string> hiddenFromDelivery)
+        public FixedFolderVisibility(IReadOnlyList<string> hiddenFromListings, IReadOnlyList<string> hiddenFromDelivery)
         {
             HiddenFromListings = hiddenFromListings;
             HiddenFromDelivery = hiddenFromDelivery;
@@ -24,9 +24,9 @@ namespace DlnaServer.UnitTests
 
         public DateTimeOffset? VisibleUntilUtc => null;
 
-        public IList<string> HiddenFromListings { get; }
+        public IReadOnlyList<string> HiddenFromListings { get; }
 
-        public IList<string> HiddenFromDelivery { get; }
+        public IReadOnlyList<string> HiddenFromDelivery { get; }
 
         public void ShowFor(TimeSpan duration)
         {

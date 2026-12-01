@@ -138,6 +138,11 @@ namespace DlnaServer.Host
         private const int AppLogRetainedFileCountLimit = 14;
 
         /// <summary>
+        /// How long a line can wait in <c>app.log</c>'s buffer before it reaches the file.
+        /// </summary>
+        internal static readonly TimeSpan AppLogFlushInterval = TimeSpan.FromSeconds(1);
+
+        /// <summary>
         /// The line format of <c>app.log</c>.
         /// </summary>
         /// <remarks>
@@ -173,19 +178,28 @@ namespace DlnaServer.Host
             // the database file can safely be deleted. The initializer clears it once it has acted.
             var databaseResetSignal = new DatabaseResetSignal();
 
-            do
+            try
             {
-                restartSignal.Reset();
-
-                await using (var app = BuildApplication(args, restartSignal, databaseResetSignal))
+                do
                 {
-                    // Every start, so a log read after a deploy says which build wrote each line.
-                    LogStarting(app.Logger, ProductVersion(), RuntimeInformation.FrameworkDescription);
+                    restartSignal.Reset();
 
-                    await app.RunAsync();
+                    await using (var app = BuildApplication(args, restartSignal, databaseResetSignal))
+                    {
+                        // Every start, so a log read after a deploy says which build wrote each line.
+                        LogStarting(app.Logger, ProductVersion(), RuntimeInformation.FrameworkDescription);
+
+                        await app.RunAsync();
+                    }
                 }
+                while (restartSignal.IsRestartRequested);
             }
-            while (restartSignal.IsRestartRequested);
+            finally
+            {
+                // A throw before Build() leaves the logger undisposed, and buffered app.log would lose the
+                // warnings already written. Disposing a logger the host already disposed is a no-op.
+                await Serilog.Log.CloseAndFlushAsync();
+            }
         }
 
         /// <summary>
@@ -402,8 +416,9 @@ namespace DlnaServer.Host
             // Singleton: a block is process-wide state that outlives the request which raised it.
             _ = builder.Services.AddSingleton<IApiBlocker, ApiBlocker>();
 
-            // Singleton for the same reason, and because it caches the composed hidden-folder lists off
-            // the configuration change token - a per-request instance would rebuild them per request.
+            // Singleton for the same reason: the reveal window is process-wide state, and it keeps the composed
+            // hidden-folder lists until CurrentValue hands back different ones - never off the change token
+            // (see the interface's remark).
             _ = builder.Services.AddSingleton<ITemporaryFolderVisibility, TemporaryFolderVisibility>();
 
             // Singleton for the first of those reasons only: the period is process-wide, and every admin
@@ -667,7 +682,13 @@ namespace DlnaServer.Host
                     fileSizeLimitBytes: LogFileSizeLimitBytes,
                     rollOnFileSizeLimit: true,
                     retainedFileCountLimit: AppLogRetainedFileCountLimit,
-                    retainedFileTimeLimit: TimeSpan.FromDays(7));
+                    retainedFileTimeLimit: TimeSpan.FromDays(7),
+
+                    // Buffered, flushed every second and on dispose: an unbuffered range line cost 5-10 us on the
+                    // request thread, under 2 us buffered. A crash loses up to a second of this file only -
+                    // error.log, slowQuery.log and uploadSecurity.log stay unbuffered. History 6zz, M-73.
+                    buffered: true,
+                    flushToDiskInterval: AppLogFlushInterval);
         }
 
         /// <summary>

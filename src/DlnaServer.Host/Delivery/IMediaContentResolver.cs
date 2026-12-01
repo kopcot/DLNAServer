@@ -16,7 +16,7 @@ namespace DlnaServer.Host.Delivery
         /// about the same file therefore get the same answer <b>and</b> the same caching behaviour, which
         /// is the point of having one implementation rather than a copy per controller.
         /// </remarks>
-        MediaContentSource Resolve(MediaFileDto file);
+        MediaContentSource Resolve(MediaFileDeliveryDto file);
 
         /// <summary>
         /// Finds a thumbnail's bytes, trying each source in turn, and caches what it had to read.

@@ -28,7 +28,7 @@ namespace DlnaServer.Host.Configuration
                 return SubtitlePath.TryLocate(
                     mediaDirectory,
                     input,
-                    [.. _visibility.HiddenFromListings],
+                    _visibility.HiddenFromListings,
                     _options.CurrentValue.Library.SubtitleFileExtensions,
                     out relativePath,
                     out _,

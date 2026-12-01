@@ -41,7 +41,7 @@ namespace DlnaServer.IntegrationTests
             using var cache = CreateCache(new FileCacheOptions());
 
             // Act
-            var loaded = await cache.LoadAsync(path, CachedContentClass.Media, CancellationToken.None);
+            var loaded = (await cache.LoadAsync(path, CachedContentClass.Media, CancellationToken.None)).Content;
             var isCached = cache.TryGet(path, out var cached);
 
             // Assert
@@ -87,7 +87,7 @@ namespace DlnaServer.IntegrationTests
             using var cache = CreateCache(new FileCacheOptions { MaxFileSizeInMegabytes = 0 });
 
             // Act
-            var loaded = await cache.LoadAsync(path, CachedContentClass.Media, CancellationToken.None);
+            var loaded = (await cache.LoadAsync(path, CachedContentClass.Media, CancellationToken.None)).Content;
 
             // Assert
             loaded.IsEmpty.Should().BeTrue(
@@ -113,7 +113,7 @@ namespace DlnaServer.IntegrationTests
             });
 
             // Act
-            var loaded = await cache.LoadAsync(path, CachedContentClass.Media, CancellationToken.None);
+            var loaded = (await cache.LoadAsync(path, CachedContentClass.Media, CancellationToken.None)).Content;
 
             // Assert
             loaded.IsEmpty.Should().BeTrue(
@@ -131,10 +131,10 @@ namespace DlnaServer.IntegrationTests
             using var cache = CreateCache(new FileCacheOptions());
 
             // Act
-            var loaded = await cache.LoadAsync(
+            var loaded = (await cache.LoadAsync(
                 Path.Combine(_root, "not-there.bin"),
                 CachedContentClass.Media,
-                CancellationToken.None);
+                CancellationToken.None)).Content;
 
             // Assert
             loaded.IsEmpty.Should().BeTrue(
@@ -149,11 +149,105 @@ namespace DlnaServer.IntegrationTests
             using var cache = CreateCache(new FileCacheOptions());
 
             // Act
-            var loaded = await cache.LoadAsync(path, CachedContentClass.Media, CancellationToken.None);
+            var loaded = (await cache.LoadAsync(path, CachedContentClass.Media, CancellationToken.None)).Content;
 
             // Assert
             loaded.IsEmpty.Should().BeTrue(
                 "because there is nothing to hold and a zero-length entry has no size");
+        }
+
+        [Test]
+        public async Task LoadAsync_ForAMissingFile_SaysTheFileIsMissing()
+        {
+            // Arrange
+            using var cache = CreateCache(new FileCacheOptions());
+
+            // Act
+            var loaded = await cache.LoadAsync(
+                Path.Combine(_root, "not-there.bin"),
+                CachedContentClass.Thumbnail,
+                CancellationToken.None);
+
+            // Assert
+            loaded.IsMissing.Should().BeTrue(
+                "because the cache has just looked, and a caller told so need not stat the path again");
+        }
+
+        /// <remarks>
+        /// Each of these says nothing about whether the file exists, so reporting one as missing would
+        /// turn a servable file into a 404.
+        /// </remarks>
+        [TestCase(0, true)]
+        [TestCase(2 * 1024 * 1024, true)]
+        [TestCase(256, false)]
+        public async Task LoadAsync_ForAFileThatIsThereButNotCached_DoesNotSayItIsMissing(int sizeInBytes, bool isEnabled)
+        {
+            // Arrange
+            var path = CreateFile($"present-{sizeInBytes}-{isEnabled}.bin", sizeInBytes: sizeInBytes);
+            using var cache = CreateCache(new FileCacheOptions
+            {
+                Enabled = isEnabled,
+                MaxTotalSizeInMegabytes = 4,
+                MaxFileSizeInMegabytes = 1,
+            });
+
+            // Act
+            var loaded = await cache.LoadAsync(path, CachedContentClass.Media, CancellationToken.None);
+
+            // Assert
+            loaded.Content.IsEmpty.Should().BeTrue("because an empty, too large or uncached file is not held");
+            loaded.IsMissing.Should().BeFalse("because the file is on disc, whatever kept it out of memory");
+        }
+
+        /// <remarks>
+        /// The marker is retired by the shared read itself, once, rather than by a continuation every
+        /// waiter attached - so it must still go when the read is over.
+        /// </remarks>
+        [Test]
+        public async Task LoadAsync_AfterManyCallersShareOneRead_RetiresTheReadInFlight()
+        {
+            // Arrange
+            var path = CreateFile("shared.bin", sizeInBytes: 4 * 1024 * 1024);
+            using var cache = CreateCache(new FileCacheOptions());
+
+            // Act
+            var loads = await Task.WhenAll(Enumerable
+                .Range(0, 16)
+                .Select(_ => cache.LoadAsync(path, CachedContentClass.Media, CancellationToken.None)));
+
+            // Assert
+            loads.Should().OnlyContain(static l => l.Content.Length == 4 * 1024 * 1024,
+                "because every caller gets the whole payload");
+            cache.Describe().ReadsInFlight.Should().Be(0,
+                "because a finished read must not stay registered, or the next caller would wait on a stale one");
+        }
+
+        [Test]
+        public async Task LoadAsync_WhenEveryWaiterHasGivenUp_StillRetiresTheReadOnceItFinishes()
+        {
+            // Arrange
+            var path = CreateFile("abandoned.bin", sizeInBytes: 4 * 1024 * 1024);
+            using var cache = CreateCache(new FileCacheOptions());
+            using var cancelled = new CancellationTokenSource();
+            await cancelled.CancelAsync();
+
+            // Act
+            var abandoned = () => cache.LoadAsync(path, CachedContentClass.Media, cancelled.Token);
+            await abandoned.Should().ThrowAsync<OperationCanceledException>(
+                "because the waiter's own token is honoured");
+
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+
+            while (cache.Describe().ReadsInFlight > 0 && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(10);
+            }
+
+            // Assert
+            cache.Describe().ReadsInFlight.Should().Be(0,
+                "because the read retires itself when it finishes, not when a waiter does");
+            cache.TryGet(path, out _).Should().BeTrue(
+                "because the shared read ran to completion although nobody was left waiting for it");
         }
 
         [Test]
@@ -164,7 +258,7 @@ namespace DlnaServer.IntegrationTests
             using var cache = CreateCache(new FileCacheOptions { Enabled = false });
 
             // Act
-            var loaded = await cache.LoadAsync(path, CachedContentClass.Media, CancellationToken.None);
+            var loaded = (await cache.LoadAsync(path, CachedContentClass.Media, CancellationToken.None)).Content;
 
             // Assert
             cache.IsEnabled.Should().BeFalse("because Enabled is the master switch");
@@ -361,7 +455,7 @@ namespace DlnaServer.IntegrationTests
             // Act
             var callers = Enumerable
                 .Range(0, 32)
-                .Select(_ => Task.Run(() => cache.LoadAsync(path, CachedContentClass.Thumbnail, CancellationToken.None)))
+                .Select(_ => Task.Run(async () => (await cache.LoadAsync(path, CachedContentClass.Thumbnail, CancellationToken.None)).Content))
                 .ToArray();
 
             var payloads = await Task.WhenAll(callers);
@@ -402,7 +496,7 @@ namespace DlnaServer.IntegrationTests
 
             // Act
             var evicted = cache.Evict(path);
-            var reloaded = await cache.LoadAsync(path, CachedContentClass.Thumbnail, CancellationToken.None);
+            var reloaded = (await cache.LoadAsync(path, CachedContentClass.Thumbnail, CancellationToken.None)).Content;
 
             // Assert
             evicted.Should().BeTrue("because the path was held before the file was rewritten");

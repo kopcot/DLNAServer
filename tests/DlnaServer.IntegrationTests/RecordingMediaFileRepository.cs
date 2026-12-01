@@ -124,6 +124,34 @@ namespace DlnaServer.IntegrationTests
             return Task.FromResult(File);
         }
 
+        /// <remarks>
+        /// <see cref="File"/> in the delivery shape, so a fixture states the file once whichever read the
+        /// controller makes.
+        /// </remarks>
+        public Task<MediaFileDeliveryDto?> GetDeliveryByPublicIdAsync(
+            Guid publicId,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(File is null
+                ? null
+                : new MediaFileDeliveryDto
+                {
+                    PublicId = File.PublicId,
+                    FullPath = File.FullPath,
+                    Mime = File.Mime,
+                    DlnaProfileName = File.DlnaProfileName,
+                    Extension = File.Extension,
+                    SizeInBytes = File.SizeInBytes,
+                    IsExcludedFromCache = File.IsExcludedFromCache,
+                    HasSubtitleFiles = File.HasSubtitleFiles,
+                });
+        }
+
+        public Task<bool> ExistsDeliverableAsync(Guid publicId, CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(File is not null);
+        }
+
         public Task<MediaFileBrowseDto?> GetBrowseByPublicIdAsync(
             Guid publicId,
             CancellationToken cancellationToken = default)

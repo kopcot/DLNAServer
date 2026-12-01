@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using CommunityToolkit.HighPerformance;
 using DlnaServer.Host.Delivery;
 using DlnaServer.Host.Delivery.Caching;
@@ -35,6 +36,10 @@ namespace DlnaServer.Host.Controllers
 
         private static readonly FileExtensionContentTypeProvider _contentTypes = new();
 
+        // Each resource folder's full path with a trailing separator, per content root, so a request does
+        // not resolve it again. Two folders per root, and one root per process outside tests.
+        private static readonly ConcurrentDictionary<(string ContentRoot, string Folder), string> _roots = new();
+
         private readonly IWebHostEnvironment _environment;
         private readonly IServedFileCache _cache;
         private readonly ILogger<StaticResourceController> _logger;
@@ -62,11 +67,10 @@ namespace DlnaServer.Host.Controllers
 
             if (path is null)
             {
-                LogResourceNotFound(fileName);
                 return NotFound();
             }
 
-            return await ServeAsync(path, ScpdContentType, cancellationToken);
+            return await ServeAsync(path, fileName, ScpdContentType, cancellationToken);
         }
 
         /// <summary>
@@ -89,7 +93,6 @@ namespace DlnaServer.Host.Controllers
 
             if (path is null)
             {
-                LogResourceNotFound(fileName);
                 return NotFound();
             }
 
@@ -97,7 +100,7 @@ namespace DlnaServer.Host.Controllers
                 ? resolved
                 : FallbackIconContentType;
 
-            return await ServeAsync(path, contentType, cancellationToken);
+            return await ServeAsync(path, fileName, contentType, cancellationToken);
         }
 
         /// <summary>
@@ -126,10 +129,12 @@ namespace DlnaServer.Host.Controllers
         /// </summary>
         /// <remarks>
         /// A failed cache read is not a failed request: the response falls back to the file on disc,
-        /// which is what the endpoint did before the cache existed.
+        /// which is what the endpoint did before the cache existed. The cache is asked before the disc,
+        /// so a resource already held costs no stat; one the cache found absent is not looked for again.
         /// </remarks>
         private async Task<IActionResult> ServeAsync(
             string path,
+            string fileName,
             string contentType,
             CancellationToken cancellationToken)
         {
@@ -140,22 +145,35 @@ namespace DlnaServer.Host.Controllers
 
             var loaded = await _cache.LoadAsync(path, CachedContentClass.StaticAsset, cancellationToken);
 
-            return loaded.IsEmpty
-                ? PhysicalFile(path, contentType)
-                : File(loaded.AsStream(), contentType);
+            if (!loaded.Content.IsEmpty)
+            {
+                return File(loaded.Content.AsStream(), contentType);
+            }
+
+            if (loaded.IsMissing || !System.IO.File.Exists(path))
+            {
+                LogResourceNotFound(fileName);
+                return NotFound();
+            }
+
+            LogServedFromDisc(path);
+            return PhysicalFile(path, contentType);
         }
 
         /// <summary>
-        /// Resolves a file inside a resource folder, or null when it does not exist.
+        /// Resolves a file's path inside a resource folder, or null when the name would leave it.
         /// </summary>
         /// <remarks>
         /// The requested name is reduced to its file name before use, so a crafted value such as
-        /// <c>..%2f..%2fappsettings.json</c> cannot escape the resource folder.
+        /// <c>..%2f..%2fappsettings.json</c> cannot escape the resource folder. Whether the file exists is
+        /// for <see cref="ServeAsync"/> to find out, after the cache has been asked. A null answer has
+        /// already logged its one line - not found for a blank name, refused for one that leaves the folder.
         /// </remarks>
         private string? ResolveResourcePath(string relativeFolder, string fileName)
         {
             if (string.IsNullOrWhiteSpace(fileName))
             {
+                LogResourceNotFound(fileName);
                 return null;
             }
 
@@ -163,18 +181,23 @@ namespace DlnaServer.Host.Controllers
 
             if (string.IsNullOrEmpty(safeName))
             {
+                LogResourceNotFound(fileName);
                 return null;
             }
 
-            var root = Path.Combine(_environment.ContentRootPath, "Resources", relativeFolder);
-            var candidate = Path.GetFullPath(Path.Combine(root, safeName));
+            var root = _roots.GetOrAdd(
+                (_environment.ContentRootPath, relativeFolder),
+                static key => Path.GetFullPath(Path.Combine(key.ContentRoot, "Resources", key.Folder))
+                    + Path.DirectorySeparatorChar);
+            var candidate = Path.GetFullPath(root + safeName);
 
-            if (!candidate.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            if (!candidate.StartsWith(root, StringComparison.Ordinal))
             {
+                LogResourceNameRefused(fileName);
                 return null;
             }
 
-            return System.IO.File.Exists(candidate) ? candidate : null;
+            return candidate;
         }
     }
 }

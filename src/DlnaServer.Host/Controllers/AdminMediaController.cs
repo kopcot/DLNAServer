@@ -72,7 +72,7 @@ namespace DlnaServer.Host.Controllers
         [HttpGet("file/{id:guid}")]
         public async Task<IActionResult> GetFile([FromRoute] Guid id, CancellationToken cancellationToken)
         {
-            var file = await _files.GetByPublicIdAsync(id, cancellationToken);
+            var file = await _files.GetDeliveryByPublicIdAsync(id, cancellationToken);
 
             if (file is null)
             {
@@ -113,7 +113,7 @@ namespace DlnaServer.Host.Controllers
         [HttpHead("file/{id:guid}")]
         public async Task<IActionResult> HeadFile([FromRoute] Guid id, CancellationToken cancellationToken)
         {
-            var file = await _files.GetByPublicIdAsync(id, cancellationToken);
+            var file = await _files.GetDeliveryByPublicIdAsync(id, cancellationToken);
 
             if (file is null)
             {
@@ -275,13 +275,15 @@ namespace DlnaServer.Host.Controllers
             List<string> relativePaths,
             CancellationToken cancellationToken)
         {
+            // Not FileOptions.Asynchronous: ZipArchive has no DisposeAsync on .NET 8, and its Dispose writes
+            // the central directory synchronously - into an asynchronous handle that is sync-over-async.
             var zipFile = new FileStream(
                 Path.Combine(Path.GetTempPath(), $"dlna-subtitles-{Guid.NewGuid():N}.zip"),
                 FileMode.CreateNew,
                 FileAccess.ReadWrite,
                 FileShare.None,
                 bufferSize: 4096,
-                FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+                FileOptions.DeleteOnClose);
 
             try
             {

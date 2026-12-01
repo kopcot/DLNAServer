@@ -173,7 +173,9 @@ namespace DlnaServer.Host.Controllers
 
             // No BodyLengthLimit: it applies to every part alike, so it would cap the files as well.
             // Fields are bounded by ReadFieldAsync instead, and the part count by MaxSections.
-            var reader = new MultipartReader(boundary, Request.Body);
+            // CopyBufferSize, not the 4 KB default: a part's body never returns more than the reader's
+            // buffer per read, so the default cut every file into 4 KB reads.
+            var reader = new MultipartReader(boundary, Request.Body, CopyBufferSize);
             var section = await reader.ReadNextSectionAsync(cancellationToken);
 
             while (section is not null)
@@ -417,27 +419,49 @@ namespace DlnaServer.Host.Controllers
             long maxFileSizeInBytes,
             CancellationToken cancellationToken)
         {
+            // bufferSize 1 disables the stream's own buffer: CopyCappedAsync below already writes in
+            // 64 KB blocks, and a second buffer would only copy each block once more.
+            // CreateNew rather than Create: Create follows a symlink sitting at this name and writes
+            // through it, so a planted link would be the file that got overwritten. The caller makes the
+            // name unique to this part, so nothing of this server's own is ever there to clear first.
+            await using var file = new FileStream(
+                path,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                bufferSize: 1,
+                useAsync: true);
+
+            return await CopyCappedAsync(body, file, maxFileSizeInBytes, cancellationToken);
+        }
+
+        /// <summary>
+        /// Copies <paramref name="body"/> into <paramref name="file"/> in whole 64 KB writes, returning the
+        /// byte count, or -1 once it passes <paramref name="maxFileSizeInBytes"/>.
+        /// </summary>
+        /// <remarks>
+        /// <c>ReadAtLeastAsync</c> fills the rental before each write: a multipart part's body returns at most
+        /// the reader's buffer per read, and one unbuffered write per such read was what made a 256 MB upload
+        /// cost 65,537 writes. The size is still checked after every read, before anything is written.
+        /// </remarks>
+        internal static async Task<long> CopyCappedAsync(
+            Stream body,
+            Stream file,
+            long maxFileSizeInBytes,
+            CancellationToken cancellationToken)
+        {
             var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
             var total = 0L;
 
             try
             {
-                // bufferSize 1 disables the stream's own buffer: the loop below already reads in
-                // 64 KB blocks, and a second buffer would only copy each block once more.
-                // CreateNew rather than Create: Create follows a symlink sitting at this name and writes
-                // through it, so a planted link would be the file that got overwritten. The caller makes the
-                // name unique to this part, so nothing of this server's own is ever there to clear first.
-                await using var file = new FileStream(
-                    path,
-                    FileMode.CreateNew,
-                    FileAccess.Write,
-                    FileShare.None,
-                    bufferSize: 1,
-                    useAsync: true);
-
                 while (true)
                 {
-                    var read = await body.ReadAsync(buffer, cancellationToken);
+                    var read = await body.ReadAtLeastAsync(
+                        buffer.AsMemory(0, CopyBufferSize),
+                        CopyBufferSize,
+                        throwOnEndOfStream: false,
+                        cancellationToken);
 
                     if (read == 0)
                     {

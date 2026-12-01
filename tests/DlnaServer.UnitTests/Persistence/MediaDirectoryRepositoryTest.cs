@@ -878,7 +878,7 @@ namespace DlnaServer.UnitTests.Persistence
             return new MediaDirectoryRepository(
                 context,
                 new StaticOptionsMonitor<DlnaOptions>(options),
-                new FixedFolderVisibility(hiddenFromListings: options.Library.ExcludeFolders, hiddenFromDelivery: []),
+                new FixedFolderVisibility(hiddenFromListings: (IReadOnlyList<string>)options.Library.ExcludeFolders, hiddenFromDelivery: []),
                 NullLogger<MediaDirectoryRepository>.Instance);
         }
 

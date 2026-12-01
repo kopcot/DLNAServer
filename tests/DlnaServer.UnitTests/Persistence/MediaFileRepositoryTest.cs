@@ -3249,6 +3249,184 @@ namespace DlnaServer.UnitTests.Persistence
         }
 
         [Test]
+        public async Task GetDeliveryByPublicIdAsync_ForAFileUnderATemporarilyHiddenFolder_ReturnsNothing()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepositoryHiding(context, temporarilyHidden: "Private");
+            var stored = await repository.AddRangeAsync(
+                files: [CreateFile("/media/Films/Private/hidden.mkv"), CreateFile("/media/Films/shown.mkv")],
+                cancellationToken: CancellationToken.None);
+
+            // Act
+            var hidden = await repository.GetDeliveryByPublicIdAsync(
+                publicId: stored.Single(static f => f.Title == "hidden").PublicId,
+                cancellationToken: CancellationToken.None);
+            var shown = await repository.GetDeliveryByPublicIdAsync(
+                publicId: stored.Single(static f => f.Title == "shown").PublicId,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            hidden.Should().BeNull(
+                "because the slim read must hide what the full lookup by identifier hides, or a kept link plays");
+            shown.Should().NotBeNull(
+                "because the hiding must be that folder's, not every file's");
+        }
+
+        [Test]
+        public async Task GetDeliveryByPublicIdAsync_StillReturnsAFileUnderAnExcludedFolder()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepository(context, "@Recycle");
+            var stored = await repository.AddRangeAsync(
+                files: [CreateFile("/media/@Recycle/old.mkv")],
+                cancellationToken: CancellationToken.None);
+
+            // Act
+            var found = await repository.GetDeliveryByPublicIdAsync(
+                publicId: stored[0].PublicId,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            found.Should().NotBeNull(
+                "because delivery is exempt from excluded folders, so a renderer mid-stream is not cut off");
+        }
+
+        /// <remarks>
+        /// Both branches: nothing hidden from delivery runs the compiled query, a hidden folder that covers
+        /// none of these files runs the LINQ one, and each must describe a file as the full record does.
+        /// </remarks>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task GetDeliveryByPublicIdAsync_AgreesWithTheFullProjection(bool isAnythingHidden)
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var seeding = CreateRepository(context);
+            var directoryId = await SeedBrowseLibraryAsync(context, seeding);
+            var repository = isAnythingHidden
+                ? CreateRepositoryHiding(context, temporarilyHidden: "Elsewhere")
+                : seeding;
+            var listed = await seeding.GetByDirectoryPageAsync(
+                directoryPublicId: directoryId,
+                skip: 0,
+                take: int.MaxValue,
+                sortByDate: false,
+                descending: false,
+                cancellationToken: CancellationToken.None);
+
+            // Act
+            var full = new List<MediaFileDto?>(listed.Count);
+            var delivery = new List<MediaFileDeliveryDto?>(listed.Count);
+
+            foreach (var file in listed)
+            {
+                full.Add(await repository.GetByPublicIdAsync(
+                    publicId: file.PublicId,
+                    cancellationToken: CancellationToken.None));
+                delivery.Add(await repository.GetDeliveryByPublicIdAsync(
+                    publicId: file.PublicId,
+                    cancellationToken: CancellationToken.None));
+            }
+
+            // Assert
+            full.Should().Contain(static f => f!.HasSubtitleFiles && f.DlnaProfileName == "AVC_MKV_HP_HD_AAC_MULTI5",
+                "because the comparison means nothing unless a linked subtitle and a stored profile are in it");
+            full.Should().Contain(static f => f!.Mime == DlnaMime.VideoMp4 && f.SizeInBytes == 2048 && !f.HasSubtitleFiles,
+                "because the comparison means nothing unless another type, another size and a removed link are in it");
+            delivery.Should().BeEquivalentTo(
+                full,
+                static o => o.ExcludingMissingMembers().WithStrictOrdering(),
+                "because a media request must read the file exactly as the full lookup by identifier describes it");
+        }
+
+        [Test]
+        public async Task GetDeliveryByPublicIdAsync_ForAFileExcludedFromTheCache_SaysSo()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepository(context);
+            var stored = await repository.AddRangeAsync(
+                files: [CreateFile("/media/Films/large.mkv")],
+                cancellationToken: CancellationToken.None);
+            _ = await context.Files
+                .TagWith("test")
+                .ExecuteUpdateAsync(static s => s.SetProperty(static f => f.IsExcludedFromCache, true));
+
+            // Act
+            var found = await repository.GetDeliveryByPublicIdAsync(
+                publicId: stored[0].PublicId,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            found!.IsExcludedFromCache.Should().BeTrue(
+                "because the flag is what stops the resolver retrying a file the cache already gave up on");
+        }
+
+        [Test]
+        public void MediaFileDeliveryDto_EveryProperty_IsOnTheFullRecordWithTheSameType()
+        {
+            // Arrange
+            var full = typeof(MediaFileDto).GetProperties()
+                .ToDictionary(static p => p.Name, static p => p.PropertyType, StringComparer.Ordinal);
+
+            // Act
+            var unmatched = typeof(MediaFileDeliveryDto).GetProperties()
+                .Where(p => !full.TryGetValue(p.Name, out var type) || type != p.PropertyType)
+                .Select(static p => $"{p.PropertyType.Name} {p.Name}")
+                .ToList();
+
+            // Assert
+            typeof(MediaFileDeliveryDto).GetProperties().Should().HaveCount(8,
+                "because a media request reads eight columns, and a ninth belongs in ADR 0052 first");
+            unmatched.Should().BeEmpty(
+                "because every delivery column must be compared with the full record's column of the same name and type");
+        }
+
+        [TestCase("/media/Films/Private/hidden.mkv", false)]
+        [TestCase("/media/Films/shown.mkv", true)]
+        public async Task ExistsDeliverableAsync_AgreesWithTheFullLookup(string path, bool expected)
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepositoryHiding(context, temporarilyHidden: "Private");
+            var stored = await repository.AddRangeAsync(
+                files: [CreateFile(path)],
+                cancellationToken: CancellationToken.None);
+
+            // Act
+            var exists = await repository.ExistsDeliverableAsync(
+                publicId: stored[0].PublicId,
+                cancellationToken: CancellationToken.None);
+            var found = await repository.GetByPublicIdAsync(
+                publicId: stored[0].PublicId,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            exists.Should().Be(expected,
+                "because a subtitle is served only while its film is deliverable");
+            exists.Should().Be(found is not null,
+                "because the existence check must hide exactly what the full lookup hides");
+        }
+
+        [Test]
+        public async Task ExistsDeliverableAsync_ForAnUnknownIdentifier_IsFalse()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var repository = CreateRepository(context);
+
+            // Act
+            var exists = await repository.ExistsDeliverableAsync(
+                publicId: Guid.NewGuid(),
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            exists.Should().BeFalse("because no file carries that identifier");
+        }
+
+        [Test]
         public async Task GetBrowseByDirectoryPageAsync_WithExcludeHidden_OmitsFilesUnderAnExcludedFolder()
         {
             // Arrange

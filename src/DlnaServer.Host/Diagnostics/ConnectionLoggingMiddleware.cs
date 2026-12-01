@@ -30,17 +30,19 @@ namespace DlnaServer.Host.Diagnostics
             _logger = logger;
         }
 
-        public async Task InvokeAsync(HttpContext context)
+        public Task InvokeAsync(HttpContext context)
         {
             ArgumentNullException.ThrowIfNull(context);
 
-            // Nothing is formatted unless Debug is enabled, so the check keeps the cost off the hot path.
-            if (!_logger.IsEnabled(LogLevel.Debug))
-            {
-                await _next(context);
-                return;
-            }
+            // Nothing is formatted unless Debug is enabled, so the check keeps the cost off the hot path -
+            // and the request's own task is handed back, with no state machine of this method around it.
+            return _logger.IsEnabled(LogLevel.Debug)
+                ? InvokeLoggedAsync(context)
+                : _next(context);
+        }
 
+        private async Task InvokeLoggedAsync(HttpContext context)
+        {
             var connection = context.Connection;
             var request = context.Request;
 

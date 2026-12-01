@@ -98,7 +98,7 @@ namespace DlnaServer.Host.Controllers
         [HttpGet("file/{id:guid}")]
         public async Task<IActionResult> GetFile([FromRoute] Guid id, CancellationToken cancellationToken)
         {
-            var file = await _files.GetByPublicIdAsync(id, cancellationToken);
+            var file = await _files.GetDeliveryByPublicIdAsync(id, cancellationToken);
 
             if (file is null)
             {
@@ -161,7 +161,7 @@ namespace DlnaServer.Host.Controllers
         [HttpHead("file/{id:guid}")]
         public async Task<IActionResult> HeadFile([FromRoute] Guid id, CancellationToken cancellationToken)
         {
-            var file = await _files.GetByPublicIdAsync(id, cancellationToken);
+            var file = await _files.GetDeliveryByPublicIdAsync(id, cancellationToken);
 
             if (file is null)
             {
@@ -219,11 +219,11 @@ namespace DlnaServer.Host.Controllers
                 : null;
 
             if (subtitle is null
-                || await _files.GetByPublicIdAsync(subtitle.MediaFilePublicId, cancellationToken) is null
+                || !await _files.ExistsDeliverableAsync(subtitle.MediaFilePublicId, cancellationToken)
                 || !SubtitlePath.TryLocate(
                     Path.GetDirectoryName(subtitle.MediaFileFullPath) ?? string.Empty,
                     subtitle.RelativePath,
-                    [.. _visibility.HiddenFromDelivery],
+                    _visibility.HiddenFromDelivery,
                     _options.CurrentValue.Library.SubtitleFileExtensions,
                     out _,
                     out var fullPath,
@@ -363,7 +363,7 @@ namespace DlnaServer.Host.Controllers
         }
 
         // Only when asked: a Samsung television sends the request header, and nothing else needs the query.
-        private async Task AddCaptionInfoAsync(MediaFileDto file, CancellationToken cancellationToken)
+        private async Task AddCaptionInfoAsync(MediaFileDeliveryDto file, CancellationToken cancellationToken)
         {
             if (!file.HasSubtitleFiles
                 || !Request.Headers.ContainsKey(CaptionInfoRequestHeader)
@@ -385,7 +385,7 @@ namespace DlnaServer.Host.Controllers
 
         // One method per resource kind, shared by its GET and HEAD: a probe and the transfer after it must
         // advertise identical contentFeatures, which two hand-kept copies could not promise.
-        private void ApplyDlnaHeaders(MediaFileDto file)
+        private void ApplyDlnaHeaders(MediaFileDeliveryDto file)
         {
             if (_options.CurrentValue.Compatibility.SendDlnaResponseHeaders)
             {

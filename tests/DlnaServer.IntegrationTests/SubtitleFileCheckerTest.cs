@@ -1,6 +1,7 @@
 using DlnaServer.Core.Configuration;
 using DlnaServer.Host.Configuration;
 using DlnaServer.Host.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DlnaServer.IntegrationTests
 {
@@ -107,7 +108,7 @@ namespace DlnaServer.IntegrationTests
             var options = new StaticOptionsMonitor<DlnaOptions>(
                 new DlnaOptions { Library = { SubtitleFileExtensions = SubtitleFileExtensionDefaults.Create() } });
 
-            return new SubtitleFileChecker(new TemporaryFolderVisibility(options, TimeProvider.System), options);
+            return new SubtitleFileChecker(new TemporaryFolderVisibility(options, TimeProvider.System, NullLogger<TemporaryFolderVisibility>.Instance), options);
         }
 
         private static void CreateSymbolicLinkOrIgnore(string path, string target, bool isDirectory = false)

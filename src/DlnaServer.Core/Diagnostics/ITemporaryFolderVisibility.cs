@@ -16,11 +16,12 @@ namespace DlnaServer.Core.Diagnostics
     /// composition lives here, once, and the repositories are handed the answer.
     /// </para>
     /// <para>
-    /// Both are read from the options monitor on every access rather than cached off its change token.
+    /// Both follow the options monitor's <c>CurrentValue</c> on every access rather than its change token.
     /// The monitor in front of this one serves the last options that <i>validated</i>, while its
     /// <c>OnChange</c> forwards whatever was last bound - so a cache built on the notification would
     /// follow a configuration the rest of the server has rejected, and hide by rules nothing else agrees
-    /// with. An ordinary library allocates nothing here anyway.
+    /// with. The lists composed from a value are kept until <c>CurrentValue</c> hands back different
+    /// lists, so a read allocates nothing between reloads.
     /// </para>
     /// </remarks>
     public interface ITemporaryFolderVisibility
@@ -39,7 +40,7 @@ namespace DlnaServer.Core.Diagnostics
         /// Everything hidden from listings: the excluded folders always, and the temporarily hidden ones
         /// while the window is shut.
         /// </summary>
-        IList<string> HiddenFromListings { get; }
+        IReadOnlyList<string> HiddenFromListings { get; }
 
         /// <summary>
         /// Everything hidden from delivery by identifier: the temporarily hidden folders while the window
@@ -49,7 +50,7 @@ namespace DlnaServer.Core.Diagnostics
         /// Excluded folders are deliberately absent. Delivery has always been exempt from them so a
         /// renderer mid-stream is not cut off, and this must not change that.
         /// </remarks>
-        IList<string> HiddenFromDelivery { get; }
+        IReadOnlyList<string> HiddenFromDelivery { get; }
 
         /// <summary>
         /// Shows the temporarily hidden folders for the given period, replacing any window already open.

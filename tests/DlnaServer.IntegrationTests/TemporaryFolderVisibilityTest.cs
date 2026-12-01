@@ -1,5 +1,6 @@
 using DlnaServer.Core.Configuration;
 using DlnaServer.Host.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DlnaServer.IntegrationTests
 {
@@ -56,7 +57,8 @@ namespace DlnaServer.IntegrationTests
 
             var visibility = new TemporaryFolderVisibility(
                 new StaticOptionsMonitor<DlnaOptions>(options),
-                new MutableTimeProvider(DateTimeOffset.UnixEpoch));
+                new MutableTimeProvider(DateTimeOffset.UnixEpoch),
+                NullLogger<TemporaryFolderVisibility>.Instance);
 
             // Act
             var listings = visibility.HiddenFromListings;
@@ -184,8 +186,10 @@ namespace DlnaServer.IntegrationTests
         }
 
         /// <remarks>
-        /// The lists are read from the monitor on every access rather than cached, so that a reload the
-        /// validator rejects cannot leave hiding following rules nothing else in the server agrees with.
+        /// The lists follow the monitor's current value on every access rather than its change token, so
+        /// that a reload the validator rejects cannot leave hiding following rules nothing else in the
+        /// server agrees with. Read once before the change, so a composition kept from the old value would
+        /// show.
         /// </remarks>
         [Test]
         public void HiddenFromListings_AfterTheConfigurationChanges_FollowsTheNewValue()
@@ -196,11 +200,15 @@ namespace DlnaServer.IntegrationTests
             options.Library.TemporarilyHiddenFolders = [Hidden];
 
             var monitor = new MutableOptionsMonitor<DlnaOptions>(options);
-            var visibility = new TemporaryFolderVisibility(monitor, new MutableTimeProvider(DateTimeOffset.UnixEpoch));
+            var visibility = new TemporaryFolderVisibility(
+                monitor,
+                new MutableTimeProvider(DateTimeOffset.UnixEpoch),
+                NullLogger<TemporaryFolderVisibility>.Instance);
 
             var replacement = new DlnaOptions();
             replacement.Library.ExcludeFolders = [Excluded];
             replacement.Library.TemporarilyHiddenFolders = ["Personal"];
+            _ = visibility.HiddenFromListings;
 
             // Act
             monitor.CurrentValue = replacement;
@@ -211,6 +219,111 @@ namespace DlnaServer.IntegrationTests
                 + "and without a change notification this type would have to trust");
         }
 
+        [Test]
+        public void HiddenFromListings_ReadTwiceWhileShut_IsTheSameList()
+        {
+            // Arrange
+            var visibility = Create(out _);
+            var first = visibility.HiddenFromListings;
+
+            // Act
+            var second = visibility.HiddenFromListings;
+
+            // Assert
+            second.Should().BeSameAs(first,
+                "because the combined list is composed once per configuration, not once per listing query");
+        }
+
+        [Test]
+        public void HiddenFromDelivery_WhileShut_IsTheConfiguredListItself()
+        {
+            // Arrange
+            var options = new DlnaOptions();
+            options.Library.TemporarilyHiddenFolders = [Hidden];
+
+            var visibility = new TemporaryFolderVisibility(
+                new StaticOptionsMonitor<DlnaOptions>(options),
+                new MutableTimeProvider(DateTimeOffset.UnixEpoch),
+                NullLogger<TemporaryFolderVisibility>.Instance);
+
+            // Act
+            var delivery = visibility.HiddenFromDelivery;
+
+            // Assert
+            delivery.Should().BeSameAs(options.Library.TemporarilyHiddenFolders,
+                "because handing out a read-only view must not cost a copy on every media request");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void HiddenFromListings_AfterAListIsGrownInPlace_FollowsIt(bool growsTheExcludedList)
+        {
+            // Arrange
+            var options = new DlnaOptions();
+            options.Library.ExcludeFolders = [Excluded];
+            options.Library.TemporarilyHiddenFolders = [Hidden];
+
+            var visibility = new TemporaryFolderVisibility(
+                new StaticOptionsMonitor<DlnaOptions>(options),
+                new MutableTimeProvider(DateTimeOffset.UnixEpoch),
+                NullLogger<TemporaryFolderVisibility>.Instance);
+            _ = visibility.HiddenFromListings;
+
+            // Act
+            var grown = growsTheExcludedList
+                ? options.Library.ExcludeFolders
+                : options.Library.TemporarilyHiddenFolders;
+            grown.Add("Personal");
+
+            // Assert
+            visibility.HiddenFromListings.Should().BeEquivalentTo([Excluded, Hidden, "Personal"],
+                "because a list changed on the same options object must not be answered from the old composition");
+            visibility.HiddenFromDelivery.Should().BeEquivalentTo(
+                growsTheExcludedList
+                    ? new[] { Hidden }
+                    : new[] { Hidden, "Personal" },
+                "because delivery reads the same composition, and only its temporary half");
+        }
+
+        [Test]
+        public void HiddenFromListings_ReadFromManyThreadsWhileTheConfigurationChanges_IsAlwaysOneWholeValue()
+        {
+            // Arrange
+            var first = new DlnaOptions();
+            first.Library.ExcludeFolders = [Excluded];
+            first.Library.TemporarilyHiddenFolders = [Hidden];
+
+            var second = new DlnaOptions();
+            second.Library.ExcludeFolders = ["Old"];
+            second.Library.TemporarilyHiddenFolders = ["Personal"];
+
+            var monitor = new MutableOptionsMonitor<DlnaOptions>(first);
+            var visibility = new TemporaryFolderVisibility(
+                monitor,
+                new MutableTimeProvider(DateTimeOffset.UnixEpoch),
+                NullLogger<TemporaryFolderVisibility>.Instance);
+
+            // Act
+            var seen = Enumerable.Range(0, 2_000)
+                .AsParallel()
+                .Select(i =>
+                {
+                    if (i % 100 == 0)
+                    {
+                        monitor.CurrentValue = i % 200 == 0
+                            ? first
+                            : second;
+                    }
+
+                    return string.Join('|', visibility.HiddenFromListings);
+                })
+                .ToHashSet(StringComparer.Ordinal);
+
+            // Assert
+            seen.Should().BeSubsetOf([$"{Excluded}|{Hidden}", "Old|Personal"],
+                "because a reader must see one configuration's lists, never one value's half paired with another's");
+        }
+
         private static TemporaryFolderVisibility Create(out MutableTimeProvider clock)
         {
             var options = new DlnaOptions();
@@ -219,7 +332,10 @@ namespace DlnaServer.IntegrationTests
 
             clock = new MutableTimeProvider(DateTimeOffset.UnixEpoch);
 
-            return new TemporaryFolderVisibility(new StaticOptionsMonitor<DlnaOptions>(options), clock);
+            return new TemporaryFolderVisibility(
+                new StaticOptionsMonitor<DlnaOptions>(options),
+                clock,
+                NullLogger<TemporaryFolderVisibility>.Instance);
         }
     }
 }

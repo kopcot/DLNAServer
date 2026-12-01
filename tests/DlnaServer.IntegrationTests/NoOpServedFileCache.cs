@@ -26,12 +26,12 @@ namespace DlnaServer.IntegrationTests
             return false;
         }
 
-        public Task<ReadOnlyMemory<byte>> LoadAsync(
+        public Task<ServedFileLoad> LoadAsync(
             string filePath,
             CachedContentClass contentClass,
             CancellationToken cancellationToken = default)
         {
-            return Task.FromResult(ReadOnlyMemory<byte>.Empty);
+            return Task.FromResult(ServedFileLoad.NotCached);
         }
 
         public ServedFileCacheReport Describe()

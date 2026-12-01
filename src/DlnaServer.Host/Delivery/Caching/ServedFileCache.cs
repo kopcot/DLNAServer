@@ -61,7 +61,7 @@ namespace DlnaServer.Host.Delivery.Caching
         /// the laziness a losing factory would already have started a second read.
         /// </para>
         /// </remarks>
-        private readonly ConcurrentDictionary<string, Lazy<Task<ReadOnlyMemory<byte>>>> _readsInFlight =
+        private readonly ConcurrentDictionary<string, Lazy<Task<ServedFileLoad>>> _readsInFlight =
             new(StringComparer.Ordinal);
 
         /// <summary>
@@ -165,7 +165,7 @@ namespace DlnaServer.Host.Delivery.Caching
             return false;
         }
 
-        public async Task<ReadOnlyMemory<byte>> LoadAsync(
+        public async Task<ServedFileLoad> LoadAsync(
             string filePath,
             CachedContentClass contentClass,
             CancellationToken cancellationToken = default)
@@ -174,26 +174,18 @@ namespace DlnaServer.Host.Delivery.Caching
 
             if (!IsEnabled)
             {
-                return ReadOnlyMemory<byte>.Empty;
+                return ServedFileLoad.NotCached;
             }
 
             if (TryGet(filePath, out var cached))
             {
-                return cached;
+                return ServedFileLoad.Loaded(cached);
             }
 
             var inFlight = _readsInFlight.GetOrAdd(
                 filePath,
-                static (path, state) => new Lazy<Task<ReadOnlyMemory<byte>>>(
-                    () => state.Cache.ReadAndStoreAsync(path, state.ContentClass)),
+                static (path, state) => state.Cache.CreateSharedRead(path, state.ContentClass),
                 (Cache: this, ContentClass: contentClass));
-
-            // Retired when the SHARED read finishes, not in a finally on each waiter. A finally here ran
-            // on a waiter's cancellation too - so a renderer that cancels and retries, which is what
-            // ordinary seeking looks like, removed the marker while the read was still running and the
-            // retry started a second concurrent read of the same file. Attaching the removal to the task
-            // means it happens exactly once, when there is genuinely nothing left to share.
-            RetireWhenComplete(filePath, inFlight);
 
             // The shared read deliberately does not take this caller's token: cancelling one request
             // must not fail the read every other caller is waiting on. WaitAsync gives each caller
@@ -313,11 +305,21 @@ namespace DlnaServer.Host.Delivery.Caching
 
         public IReadOnlyList<string> ListPaths()
         {
-            // Ordered, so two calls are comparable rather than arriving in hash order.
-            return _cache.Keys
-                .OfType<string>()
-                .Order(StringComparer.Ordinal)
-                .ToArray();
+            // Ordered, so two calls are comparable rather than arriving in hash order. Presized and sorted in
+            // place: at ~24,000 entries the LINQ chain grew its buffers by doubling, two or three LOH arrays a call.
+            var paths = new List<string>(_cache.Count);
+
+            foreach (var key in _cache.Keys)
+            {
+                if (key is string path)
+                {
+                    paths.Add(path);
+                }
+            }
+
+            paths.Sort(StringComparer.Ordinal);
+
+            return paths;
         }
 
         public int Clear()
@@ -396,25 +398,50 @@ namespace DlnaServer.Host.Delivery.Caching
             LogDisposed(entryCount);
         }
 
-        // Drops the in-flight marker once the shared read has genuinely finished, whatever happened to
-        // the callers waiting on it.
-        private void RetireWhenComplete(string filePath, Lazy<Task<ReadOnlyMemory<byte>>> entry)
+        /// <summary>
+        /// The marker every caller for one path shares, retiring itself once the read has finished.
+        /// </summary>
+        /// <remarks>
+        /// Retired when the SHARED read finishes, not in a finally on each waiter. A finally there ran on
+        /// a waiter's cancellation too - so a renderer that cancels and retries, which is what ordinary
+        /// seeking looks like, removed the marker while the read was still running and the retry started
+        /// a second concurrent read of the same file. The removal is attached once, here, rather than by
+        /// every waiter, which used to cost each joining caller a continuation of its own.
+        /// </remarks>
+        private Lazy<Task<ServedFileLoad>> CreateSharedRead(string filePath, CachedContentClass contentClass)
         {
-            _ = entry.Value.ContinueWith(
-                _ => _readsInFlight.TryRemove(
-                    new KeyValuePair<string, Lazy<Task<ReadOnlyMemory<byte>>>>(filePath, entry)),
-                CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
+            Lazy<Task<ServedFileLoad>>? entry = null;
+
+            // The read must retire this exact marker, so the factory captures the variable it is assigned to;
+            // the Lazy runs the factory only after the assignment, so entry is never null there.
+            entry = new Lazy<Task<ServedFileLoad>>(() => ReadAndRetireAsync(filePath, contentClass, entry!));
+
+            return entry;
         }
 
-        private async Task<ReadOnlyMemory<byte>> ReadAndStoreAsync(string filePath, CachedContentClass contentClass)
+        private async Task<ServedFileLoad> ReadAndRetireAsync(
+            string filePath,
+            CachedContentClass contentClass,
+            Lazy<Task<ServedFileLoad>> entry)
+        {
+            try
+            {
+                return await ReadAndStoreAsync(filePath, contentClass);
+            }
+            finally
+            {
+                // By marker, not by path: a later read of the same path may already have replaced it.
+                _ = _readsInFlight.TryRemove(new KeyValuePair<string, Lazy<Task<ServedFileLoad>>>(filePath, entry));
+            }
+        }
+
+        private async Task<ServedFileLoad> ReadAndStoreAsync(string filePath, CachedContentClass contentClass)
         {
             // A read that finished between this caller's TryGet and its GetOrAdd has already stored the
             // payload and retired its marker, so without this re-check the same file was read a second time.
             if (TryGet(filePath, out var cached))
             {
-                return cached;
+                return ServedFileLoad.Loaded(cached);
             }
 
             var maximumFileSize = ResolveMaximumFileSizeInBytes(_options.CurrentValue.FileCache);
@@ -426,9 +453,21 @@ namespace DlnaServer.Host.Delivery.Caching
                 // for instance - which is exactly the condition this method is meant to absorb.
                 var info = new FileInfo(filePath);
 
-                if (!info.Exists || info.Length == 0 || info.Length > maximumFileSize)
+                // Reported rather than folded into "not cached", so a caller does not stat the path again.
+                if (!info.Exists)
                 {
-                    return ReadOnlyMemory<byte>.Empty;
+                    LogNotCached(filePath, "no such file");
+                    return ServedFileLoad.Missing;
+                }
+
+                if (info.Length == 0 || info.Length > maximumFileSize)
+                {
+                    LogNotCached(
+                        filePath,
+                        info.Length == 0
+                            ? "empty"
+                            : "larger than the per-file limit");
+                    return ServedFileLoad.NotCached;
                 }
 
                 // CancellationToken.None: the read is shared between every caller waiting on this path,
@@ -437,7 +476,7 @@ namespace DlnaServer.Host.Delivery.Caching
 
                 StoreCore(filePath, contentClass, content);
 
-                return content;
+                return ServedFileLoad.Loaded(content);
             }
             catch (Exception exception)
                 when (exception is IOException or UnauthorizedAccessException or ObjectDisposedException)
@@ -449,7 +488,7 @@ namespace DlnaServer.Host.Delivery.Caching
                 // a fill in flight when the host stopped faulted the shared task and every waiter on it,
                 // including the request that started it.
                 LogReadFailed(filePath, exception);
-                return ReadOnlyMemory<byte>.Empty;
+                return ServedFileLoad.NotCached;
             }
         }
 

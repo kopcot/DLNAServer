@@ -1,7 +1,7 @@
 # 0043. Browse reads a slimmer file record
 
 - **Status:** Accepted
-- **Date:** 2026-11-30
+- **Date:** 2026-11-30, revised 2026-12-01
 
 Reporting this decision as a defect is a known false positive - see the [index](README.md).
 
@@ -13,7 +13,7 @@ Browse read every column of `MediaFileDto` and used 21 of its 33: the processing
 
 **Browse reads `MediaFileBrowseDto` (`Core.Contracts`), and nothing else does.**
 
-- **Scope: Browse only.** `ContentDirectoryService` and `DidlMapper` read the file through `GetBrowseByDirectoryPageAsync`, `GetBrowseRecentlyAddedAsync` and `GetBrowseByPublicIdAsync`, the twins of `GetByDirectoryPageAsync`, `GetRecentlyAddedAsync` and `GetByPublicIdAsync` with the same filter, hiding rule, order and slice. `DidlMapper` takes only the slim record, so nothing on the Browse path can read a column it does not carry. `GET manage/directory/{id}` and `GET manage/fileLast`, `Library.razor`, delivery and the processing worker keep `MediaFileDto` and the three existing methods, and no JSON response changes shape.
+- **Scope: Browse only.** `ContentDirectoryService` and `DidlMapper` read the file through `GetBrowseByDirectoryPageAsync`, `GetBrowseRecentlyAddedAsync` and `GetBrowseByPublicIdAsync`, the twins of `GetByDirectoryPageAsync`, `GetRecentlyAddedAsync` and `GetByPublicIdAsync` with the same filter, hiding rule, order and slice. `DidlMapper` takes only the slim record, so nothing on the Browse path can read a column it does not carry. `GET manage/directory/{id}` and `GET manage/fileLast`, `Library.razor`, delivery - except the two file actions, narrowed by [ADR 0052](0052-media-requests-read-a-delivery-record.md) - and the processing worker keep `MediaFileDto` and the three existing methods, and no JSON response changes shape.
 - **The projection is a fourth hand-kept copy**, `MediaFileRepository._browseProjection`, beside the three [ADR 0042](0042-default-audio-track-resolved-per-column.md) describes. It keeps its own four default-audio-track subqueries, as that decision keeps them in the other three.
 - **What the two shapes share is code, not a convention.** `FilterFiles` is the one definition of which rows a listing reads, used by `ProjectFiles` and the Browse reads alike. `OrderFolderFiles` is the one definition of a folder page's order, used by both page methods. It breaks a tie by the row key in the sort's own direction - two files can share a title, `Film.mkv` and `Film.mp4`, or a date - so the order is total by contract rather than by the plan SQLite happens to choose. SQLite already returned tied rows in rowid order, so the tiebreak moved nothing on the wire: the scratch probe with tied titles and dates was byte-identical before and after, and the query plans are unchanged apart from the added `ORDER BY` term, still served by the `(DirectoryId, Title)` and `(DirectoryId, FileCreatedUtc)` indexes. Both helpers are shared query builders under [ADR 0041](0041-database-commands-tagged-with-class-and-method.md): never tagged, their callers are.
 - **The copy is guarded by tests, because the compiler guards only part of it.** Its 10 `required` members are checked by the build. Every other member is checked by `MediaFileRepositoryTest`:

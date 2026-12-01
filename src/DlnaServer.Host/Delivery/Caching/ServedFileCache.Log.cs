@@ -53,5 +53,11 @@ namespace DlnaServer.Host.Delivery.Caching
             Level = LogLevel.Debug,
             Message = "Served-bytes cache disposed; {EntryCount} entr(ies) released")]
         private partial void LogDisposed(int entryCount);
+
+        [LoggerMessage(
+            EventId = 8,
+            Level = LogLevel.Debug,
+            Message = "Did not cache '{FilePath}': {Reason}")]
+        private partial void LogNotCached(string filePath, string reason);
     }
 }

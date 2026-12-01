@@ -323,6 +323,69 @@ namespace DlnaServer.IntegrationTests
                     + "remembering the device succeeding");
         }
 
+        [Test]
+        public async Task CopyCappedAsync_FromABodyThatReturnsSmallReads_WritesWhole64KilobyteBlocks()
+        {
+            // Arrange - 4 KB per read is what a multipart part's body returns with the reader's default buffer.
+            var content = new byte[(256 * 1024) + 100];
+            new Random(7).NextBytes(content);
+            var body = new SmallReadStream(content, maxRead: 4096);
+            using var file = new RecordingWriteStream();
+
+            // Act
+            var copied = await UploadController.CopyCappedAsync(
+                body: body,
+                file: file,
+                maxFileSizeInBytes: long.MaxValue,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            copied.Should().Be(content.Length, "because every byte of the part is copied");
+            file.ToArray().Should().Equal(content, "because the copy must not reorder or drop anything");
+            file.WriteSizes.Should().Equal([65_536, 65_536, 65_536, 65_536, 100],
+                "because each write is a full 64 KB block, not one per 4 KB read, which made a 256 MB upload "
+                + "cost 65,537 unbuffered writes");
+        }
+
+        [Test]
+        public async Task CopyCappedAsync_PastTheLimit_StopsBeforeWritingTheBlockThatCrossedIt()
+        {
+            // Arrange
+            var body = new SmallReadStream(new byte[200 * 1024], maxRead: 4096);
+            using var file = new RecordingWriteStream();
+
+            // Act
+            var copied = await UploadController.CopyCappedAsync(
+                body: body,
+                file: file,
+                maxFileSizeInBytes: 100 * 1024,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            copied.Should().Be(-1, "because the part is larger than the limit");
+            file.WriteSizes.Should().Equal([65_536],
+                "because the size is checked after every read and before the block that crosses the limit is written");
+        }
+
+        [Test]
+        public async Task Upload_AFileOfSeveralBlocks_ArrivesByteForByte()
+        {
+            // Arrange - several reader buffers and a short last block, through the real MultipartReader.
+            var content = new byte[(3 * 64 * 1024) + 777];
+            new Random(11).NextBytes(content);
+            var body = Body(
+                Field(name: "root", value: _destination),
+                FilePart(fileName: "film.mp4", content: content));
+            var controller = CreateController(body: new MemoryStream(body), devices: new FakeUploadDeviceRepository());
+
+            // Act
+            _ = await controller.Upload(cancellationToken: CancellationToken.None);
+
+            // Assert
+            (await File.ReadAllBytesAsync(Path.Combine(_destination, "film.mp4"))).Should().Equal(content,
+                "because the 64 KB reader buffer and the block-filling reads must not change what is written");
+        }
+
         private UploadController CreateController(Stream body, FakeUploadDeviceRepository devices)
         {
             var options = new DlnaOptions
@@ -420,6 +483,35 @@ namespace DlnaServer.IntegrationTests
             body.Write(Encoding.UTF8.GetBytes($"--{Boundary}--\r\n"));
 
             return body.ToArray();
+        }
+
+        // Returns at most maxRead bytes per read, as MultipartReaderStream does with its reader's buffer.
+        private sealed class SmallReadStream : MemoryStream
+        {
+            private readonly int _maxRead;
+
+            public SmallReadStream(byte[] content, int maxRead)
+                : base(content, writable: false)
+            {
+                _maxRead = maxRead;
+            }
+
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                return base.ReadAsync(buffer[..Math.Min(buffer.Length, _maxRead)], cancellationToken);
+            }
+        }
+
+        private sealed class RecordingWriteStream : MemoryStream
+        {
+            public List<int> WriteSizes { get; } = [];
+
+            public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                WriteSizes.Add(buffer.Length);
+
+                return base.WriteAsync(buffer, cancellationToken);
+            }
         }
     }
 }

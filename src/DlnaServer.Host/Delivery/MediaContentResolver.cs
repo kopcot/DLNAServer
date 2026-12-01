@@ -31,7 +31,7 @@ namespace DlnaServer.Host.Delivery
             _backlog = backlog;
         }
 
-        public MediaContentSource Resolve(MediaFileDto file)
+        public MediaContentSource Resolve(MediaFileDeliveryDto file)
         {
             ArgumentNullException.ThrowIfNull(file);
 
@@ -93,9 +93,15 @@ namespace DlnaServer.Host.Delivery
             // second browse of a folder does not touch the disc.
             var loaded = await _cache.LoadAsync(thumbnail.FilePath, CachedContentClass.Thumbnail, cancellationToken);
 
-            if (!loaded.IsEmpty)
+            if (!loaded.Content.IsEmpty)
             {
-                return (ThumbnailSource.Cache, loaded);
+                return (ThumbnailSource.Cache, loaded.Content);
+            }
+
+            // The cache has just looked for the file, so a second stat would only repeat its answer.
+            if (loaded.IsMissing)
+            {
+                return (ThumbnailSource.None, ReadOnlyMemory<byte>.Empty);
             }
 
             return File.Exists(thumbnail.FilePath)

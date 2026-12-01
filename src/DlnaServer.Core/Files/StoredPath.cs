@@ -24,7 +24,8 @@ namespace DlnaServer.Core.Files
         {
             ArgumentNullException.ThrowIfNull(fullPath);
 
-            var index = fullPath.LastIndexOfAny(['/', '\\']);
+            // The span overload takes the two characters directly; the string one needs a char[] per call.
+            var index = fullPath.AsSpan().LastIndexOfAny('/', '\\');
 
             return index >= 0 ? fullPath[index] : Path.DirectorySeparatorChar;
         }

@@ -165,7 +165,9 @@ namespace DlnaServer.Host.Delivery.Prefetch
             {
                 // Only a preview is ever held anywhere but the filesystem, so nothing else has a source
                 // to choose between.
-                return (await _cache.LoadAsync(request.FilePath, request.ContentClass, cancellationToken), SourceDisc);
+                var loaded = await _cache.LoadAsync(request.FilePath, request.ContentClass, cancellationToken);
+
+                return (loaded.Content, SourceDisc);
             }
 
             // Tested before the query rather than left to LoadAsync: a folder browsed a second time would
@@ -188,7 +190,7 @@ namespace DlnaServer.Host.Delivery.Prefetch
             // image beside the media is then the only copy, and the derived path is where it lives.
             var fromDisc = await _cache.LoadAsync(request.FilePath, request.ContentClass, cancellationToken);
 
-            return (fromDisc, SourceDisc);
+            return (fromDisc.Content, SourceDisc);
         }
 
         private async Task<byte[]?> ReadStoredThumbnailAsync(

@@ -34,6 +34,10 @@ Both can also be done from the admin pages: *Allow the next scan to remove them*
 
 **A file copied into an idle library gets its preview within half a minute of being picked up**, where it could wait up to four minutes. `logs/slowQuery.log` can now also show `Slow database read` lines, for a query that was quick to start but slow to read through; they are new, not a sign that anything got slower.
 
+**Uploading a large file costs the server far less work**: each file is now written in 64 KB blocks rather than 4 KB ones.
+
+**`logs/app.log` is now written once a second rather than line by line**, which takes that work off every request a television makes while it plays. A line can therefore reach the file up to a second after it happened, and if the server is killed outright the last second of `app.log` can be missing. `error.log`, `slowQuery.log` and `uploadSecurity.log` are still written at once.
+
 Upgrading costs nothing: the index is kept and no rescan is needed.
 
 ## 2.0

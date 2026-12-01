@@ -398,7 +398,7 @@ namespace DlnaServer.IntegrationTests
             return new FileServerController(
                 repository,
                 subtitles ?? new FakeSubtitleRepository(),
-                new TemporaryFolderVisibility(options, TimeProvider.System),
+                new TemporaryFolderVisibility(options, TimeProvider.System, NullLogger<TemporaryFolderVisibility>.Instance),
                 new UpnpDeviceRegistry(new StubAddressProvider(), "test", 26852),
                 cache,
                 content,
@@ -450,7 +450,7 @@ namespace DlnaServer.IntegrationTests
         {
             public MediaContentSource Source { get; init; } = MediaContentSource.FromDisc();
 
-            public MediaContentSource Resolve(MediaFileDto file)
+            public MediaContentSource Resolve(MediaFileDeliveryDto file)
             {
                 return Source;
             }
@@ -486,14 +486,14 @@ namespace DlnaServer.IntegrationTests
                 return false;
             }
 
-            public Task<ReadOnlyMemory<byte>> LoadAsync(
+            public Task<ServedFileLoad> LoadAsync(
                 string filePath,
                 CachedContentClass contentClass,
                 CancellationToken cancellationToken = default)
             {
                 return Task.FromResult(TryGet(filePath, out var content)
-                    ? content
-                    : ReadOnlyMemory<byte>.Empty);
+                    ? ServedFileLoad.Loaded(content)
+                    : ServedFileLoad.NotCached);
             }
 
             public void Store(string filePath, CachedContentClass contentClass, ReadOnlyMemory<byte> content)

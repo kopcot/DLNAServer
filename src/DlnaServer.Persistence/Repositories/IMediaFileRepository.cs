@@ -33,6 +33,23 @@ namespace DlnaServer.Persistence.Repositories
         Task<MediaFileDto?> GetByPublicIdAsync(Guid publicId, CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// <see cref="GetByPublicIdAsync"/> in the shape a request for the file's bytes needs, hidden by
+        /// the same rule - ADR 0052.
+        /// </summary>
+        Task<MediaFileDeliveryDto?> GetDeliveryByPublicIdAsync(
+            Guid publicId,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Whether <see cref="GetByPublicIdAsync"/> would find the file, without reading it.
+        /// </summary>
+        /// <remarks>
+        /// For a request that only has to know the file is deliverable - a subtitle is never served while
+        /// its film is not.
+        /// </remarks>
+        Task<bool> ExistsDeliverableAsync(Guid publicId, CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// <see cref="GetByPublicIdAsync"/> in the shape a ContentDirectory <c>BrowseMetadata</c> reply is
         /// built from, hidden by the same rule.
         /// </summary>

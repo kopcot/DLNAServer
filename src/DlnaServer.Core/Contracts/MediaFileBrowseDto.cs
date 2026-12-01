@@ -12,7 +12,8 @@ namespace DlnaServer.Core.Contracts
     /// row's own indexing date, the cache flag and whether the container holds subtitle streams. Browse
     /// projects this instead so it does not read them on every page; what that saves is measured in
     /// <c>docs/history.md</c> section 6zv, and the decision is ADR 0043. Every other reader, including the
-    /// JSON of <c>manage/directory</c>, keeps the full record.
+    /// JSON of <c>manage/directory</c>, keeps the full record - except a media request, which reads
+    /// <see cref="MediaFileDeliveryDto"/> (ADR 0052).
     /// <para>
     /// The audio fields come from the same default track the full projection picks - flagged default
     /// first, then container order - which the repository tests pin across every copy of the projection.

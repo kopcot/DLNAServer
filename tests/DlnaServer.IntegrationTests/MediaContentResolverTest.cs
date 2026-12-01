@@ -227,6 +227,37 @@ namespace DlnaServer.IntegrationTests
             source.Should().Be(ThumbnailSource.None, "because every source has been tried by this point");
         }
 
+        /// <remarks>
+        /// The file exists, but the cache says it found none: answering from the cache's look rather than
+        /// a second stat is the point, so a resolver that statted again would report it on disc.
+        /// </remarks>
+        [Test]
+        public async Task ResolveThumbnailAsync_WhenTheCacheFoundNoFile_DoesNotLookForItAgain()
+        {
+            // Arrange
+            var resolver = new MediaContentResolver(new MissingEverythingCache(), _backlog);
+            var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.jpg");
+            await File.WriteAllBytesAsync(path, [1, 2, 3]);
+
+            try
+            {
+                // Act
+                var (source, content) = await resolver.ResolveThumbnailAsync(
+                    thumbnail: CreateThumbnail(path),
+                    files: new RecordingMediaFileRepository(),
+                    cancellationToken: CancellationToken.None);
+
+                // Assert
+                source.Should().Be(ThumbnailSource.None,
+                    "because the cache has just looked for the file, and its answer is the one used");
+                content.IsEmpty.Should().BeTrue("because nothing was found to serve");
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
         private static ThumbnailDto CreateThumbnail(string filePath)
         {
             return new ThumbnailDto
@@ -242,26 +273,66 @@ namespace DlnaServer.IntegrationTests
             };
         }
 
-        private static MediaFileDto CreateFile(bool isExcludedFromCache = false, long sizeInBytes = 1024)
+        // Holds nothing and reports every path missing, whatever is on disc.
+        private sealed class MissingEverythingCache : IServedFileCache
         {
-            return new MediaFileDto
+            public bool IsEnabled => true;
+
+            public long BudgetInBytes => 0;
+
+            public long MaxFileSizeInBytes => 0;
+
+            public bool TryGet(string filePath, out ReadOnlyMemory<byte> content)
+            {
+                content = ReadOnlyMemory<byte>.Empty;
+                return false;
+            }
+
+            public Task<ServedFileLoad> LoadAsync(
+                string filePath,
+                CachedContentClass contentClass,
+                CancellationToken cancellationToken = default)
+            {
+                return Task.FromResult(ServedFileLoad.Missing);
+            }
+
+            public ServedFileCacheReport Describe()
+            {
+                throw new NotSupportedException();
+            }
+
+            public IReadOnlyList<string> ListPaths()
+            {
+                throw new NotSupportedException();
+            }
+
+            public int Clear()
+            {
+                throw new NotSupportedException();
+            }
+
+            public bool Evict(string filePath)
+            {
+                throw new NotSupportedException();
+            }
+
+            public void Store(string filePath, CachedContentClass contentClass, ReadOnlyMemory<byte> content)
+            {
+                throw new NotSupportedException();
+            }
+        }
+
+        private static MediaFileDeliveryDto CreateFile(bool isExcludedFromCache = false, long sizeInBytes = 1024)
+        {
+            return new MediaFileDeliveryDto
             {
                 PublicId = Guid.NewGuid(),
                 FullPath = FilePath,
-                FileName = "Film.mkv",
-                Title = "Film",
                 Extension = ".mkv",
-                DirectoryPublicId = Guid.NewGuid(),
                 Mime = DlnaMime.VideoXMatroska,
-                UpnpClass = DlnaItemClass.VideoItem,
                 SizeInBytes = sizeInBytes,
-                FileCreatedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                FileModifiedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                CreatedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
                 IsExcludedFromCache = isExcludedFromCache,
-                HasSubtitleTracks = false,
                 HasSubtitleFiles = false,
-                ContentStamp = "1024:638000000000000000",
             };
         }
     }
