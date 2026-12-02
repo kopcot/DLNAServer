@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Version>1.1.1201</Version>
+    <Version>1.1.1202</Version>
   </PropertyGroup>
 
   <ItemGroup>

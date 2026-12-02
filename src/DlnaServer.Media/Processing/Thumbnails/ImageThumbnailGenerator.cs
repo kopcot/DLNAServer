@@ -24,10 +24,14 @@ namespace DlnaServer.Media.Processing.Thumbnails
         //
         // This is a BUDGET, not a "no real photograph is this big" claim, which is what the comment used
         // to say and was wrong: phone sensors are 48-200 MP and a 6016x4016 DSLR frame is 24,160,256 px,
-        // just over. Such a photo is skipped, permanently and on every pass. That is the accepted trade
-        // on a 2-4 GB appliance - DecodeScaled spares JPEG and WebP the full-resolution decode, but PNG
-        // decodes whole, which is why a cap exists at all rather than scaling covering it.
+        // just over. Since perf batch B4 a JPEG or WebP that decodes a row at a time (ScaledDecode) is tested
+        // against the size it is decoded at, up to MaxSourcePixels, so such a photo is previewed; every other
+        // layout is tested against its full size and is still skipped, permanently and on every pass.
         private const long MaxDecodePixels = 24_000_000;
+
+        // The ceiling on what a row-at-a-time layout may declare: the largest phone sensor is 200 MP, and past
+        // it a scaled decode still walks every pixel of a header-chosen size with no timeout.
+        private const long MaxSourcePixels = 200_000_000;
 
         // Generous for a 480x360 JPEG - 25-45 KB in practice, so nothing real comes near this. Lowered
         // from 4 MB because adoption runs once per file, and a first pass over an already-previewed
@@ -83,7 +87,13 @@ namespace DlnaServer.Media.Processing.Thumbnails
                     return null;
                 }
 
-                using var input = File.OpenRead(targetPath);
+                // Read once when the content is kept, and the header taken from those bytes: opening the
+                // file for its header and then reading it whole was two reads of every adopted preview.
+                var content = request.StoreContent ? File.ReadAllBytes(targetPath) : null;
+
+                using var input = content is null
+                    ? (Stream)File.OpenRead(targetPath)
+                    : new MemoryStream(content, writable: false);
                 using var codec = SKCodec.Create(input, out var codecResult);
 
                 if (codec is null)
@@ -99,7 +109,7 @@ namespace DlnaServer.Media.Processing.Thumbnails
                     codec.Info.Width,
                     codec.Info.Height,
                     info.Length,
-                    request.StoreContent ? File.ReadAllBytes(targetPath) : null,
+                    content,
                     WasAdopted: true);
             }
             catch (Exception exception)
@@ -118,6 +128,10 @@ namespace DlnaServer.Media.Processing.Thumbnails
             try
             {
                 using var input = File.OpenRead(sourcePath);
+
+                // Read before the codec takes the stream, never after: a stream the codec owns is not rewound.
+                var boundedLayout = ScaledDecode.ReadBoundedLayout(input);
+
                 using var codec = SKCodec.Create(input, out var codecResult);
 
                 if (codec is null)
@@ -136,6 +150,14 @@ namespace DlnaServer.Media.Processing.Thumbnails
                     return null;
                 }
 
+                var (width, height) = ThumbnailSize.Calculate(
+                    codec.Info.Width,
+                    codec.Info.Height,
+                    request.MaxWidth,
+                    request.MaxHeight);
+
+                var decodeSize = codec.GetScaledDimensions(width / (float)codec.Info.Width);
+
                 // The header is trusted for dimensions but not for what they imply. Skia allocates
                 // width * height * 4 bytes of NATIVE memory to decode, so a ~1 MB file declaring
                 // 40000x40000 asks for about 6.4 GB on a box that has 2-4 GB. The allocation is outside
@@ -143,19 +165,12 @@ namespace DlnaServer.Media.Processing.Thumbnails
                 // the malloc succeeds and the OOM killer takes the process as the pages are touched -
                 // which no catch below can intercept. The file also stays in the library, so the next
                 // pass would repeat it.
-                if ((long)codec.Info.Width * codec.Info.Height > MaxDecodePixels)
+                if (!IsWithinDecodeBudget(sourcePath, codec, decodeSize, boundedLayout))
                 {
-                    LogSourceTooLarge(sourcePath, codec.Info.Width, codec.Info.Height, MaxDecodePixels);
                     return null;
                 }
 
-                var (width, height) = ThumbnailSize.Calculate(
-                    codec.Info.Width,
-                    codec.Info.Height,
-                    request.MaxWidth,
-                    request.MaxHeight);
-
-                using var source = DecodeScaled(codec, width);
+                using var source = DecodeScaled(codec, decodeSize);
 
                 if (source is null)
                 {
@@ -175,8 +190,8 @@ namespace DlnaServer.Media.Processing.Thumbnails
                     return null;
                 }
 
-                using var image = SKImage.FromBitmap(resized);
-                using var encoded = image.Encode(ToSkiaFormat(request.Mime), request.Quality);
+                // Encoded straight from the bitmap's pixels: an SKImage made from it copied them first.
+                using var encoded = resized.Encode(ToSkiaFormat(request.Mime), request.Quality);
 
                 if (encoded is null)
                 {
@@ -253,14 +268,46 @@ namespace DlnaServer.Media.Processing.Thumbnails
             }
         }
 
+        // Whether decoding at decodeSize stays within MaxDecodePixels. A layout that decodes a row at a time
+        // is judged by the size it is decoded at, so a large JPEG or WebP photograph is previewed; any other
+        // keeps a full-resolution buffer whatever size is asked for, and is judged by its full size.
+        private bool IsWithinDecodeBudget(
+            string sourcePath,
+            SKCodec codec,
+            SKSizeI decodeSize,
+            SKEncodedImageFormat? boundedLayout)
+        {
+            var sourcePixels = (long)codec.Info.Width * codec.Info.Height;
+
+            if (sourcePixels <= MaxDecodePixels)
+            {
+                return true;
+            }
+
+            if (sourcePixels > MaxSourcePixels)
+            {
+                LogSourceOverCeiling(sourcePath, codec.Info.Width, codec.Info.Height, MaxSourcePixels);
+                return false;
+            }
+
+            // The layout read from the header must be the format the codec found, or it says nothing about it.
+            if ((long)decodeSize.Width * decodeSize.Height <= MaxDecodePixels
+                && boundedLayout == codec.EncodedFormat)
+            {
+                LogScaledDecodeAdmitted(sourcePath, codec.Info.Width, codec.Info.Height, decodeSize.Width, decodeSize.Height);
+                return true;
+            }
+
+            LogSourceTooLarge(sourcePath, codec.Info.Width, codec.Info.Height, MaxDecodePixels);
+            return false;
+        }
+
         // Decodes at the smallest size the codec natively supports at or above the target width, so a
         // 6000x4000 photo costs about 1.5 MB at 1/8 rather than 96 MB at full size. Only JPEG and WebP
         // implement scaled decode; every other format returns its full dimensions here and decodes whole,
         // which is why MaxDecodePixels is checked before this and not instead of it.
-        private static SKBitmap? DecodeScaled(SKCodec codec, int targetWidth)
+        private static SKBitmap? DecodeScaled(SKCodec codec, SKSizeI scaled)
         {
-            var scale = targetWidth / (float)codec.Info.Width;
-            var scaled = codec.GetScaledDimensions(scale);
             var info = codec.Info
                 .WithSize(scaled.Width, scaled.Height)
                 .WithColorType(codec.Info.ColorType)

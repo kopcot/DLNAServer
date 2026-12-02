@@ -13,5 +13,11 @@ namespace DlnaServer.Media.Scanning
             Level = LogLevel.Debug,
             Message = "Skipped unreadable file '{Path}' ({Reason})")]
         private partial void LogFileUnreadable(string path, string reason);
+
+        [LoggerMessage(
+            EventId = 3,
+            Level = LogLevel.Trace,
+            Message = "Did not enter '{Path}': it is excluded by Library.ExcludeFolders")]
+        private partial void LogExcludedFolderSkipped(string path);
     }
 }

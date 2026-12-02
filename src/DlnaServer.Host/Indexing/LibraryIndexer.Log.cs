@@ -256,5 +256,41 @@ namespace DlnaServer.Host.Indexing
             Level = LogLevel.Debug,
             Message = "Index totals counted from the database because {Reason}")]
         private partial void LogTotalsCounted(string reason);
+
+        /// <summary>
+        /// Debug: one batch of the scan, and how many of its paths had to be read from disc.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 28,
+            Level = LogLevel.Debug,
+            Message = "Scan batch of {PathCount} path(s): {KnownCount} already indexed, {DescribedCount} read from disc")]
+        private partial void LogScanBatchDescribed(int pathCount, int knownCount, int describedCount);
+
+        /// <summary>
+        /// Trace: a folder was listed once to answer every absence question a reconcile page asks of it.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 29,
+            Level = LogLevel.Trace,
+            Message = "Listed '{Directory}' for absence checks: {EntryCount} entries")]
+        private partial void LogFolderListedForAbsence(string directory, int entryCount);
+
+        /// <summary>
+        /// Debug: a folder asked about for absence checks is gone, so every indexed file in it is absent.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 30,
+            Level = LogLevel.Debug,
+            Message = "'{Directory}' is gone, so every file indexed in it counts as absent")]
+        private partial void LogFolderGoneForAbsence(string directory);
+
+        /// <summary>
+        /// Debug: a folder could not be listed for absence checks, so nothing in it counts as absent.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 31,
+            Level = LogLevel.Debug,
+            Message = "'{Directory}' could not be listed ({Reason}), so no file indexed in it counts as absent")]
+        private partial void LogFolderUnreadableForAbsence(string directory, string reason);
     }
 }

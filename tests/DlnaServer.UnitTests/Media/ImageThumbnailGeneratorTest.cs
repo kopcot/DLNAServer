@@ -26,6 +26,9 @@ namespace DlnaServer.UnitTests.Media
             AllowFFmpegDownload: false,
             ReadContainerTags: false);
 
+        private const int ScaledDecodeAdmittedEventId = 11;
+        private const int SourceOverCeilingEventId = 12;
+
         private string _root = null!;
         private string _outside = null!;
         private string _picture = null!;
@@ -141,6 +144,45 @@ namespace DlnaServer.UnitTests.Media
                 "because adopting the link would read a file outside the library and serve it as a preview");
         }
 
+        [Test]
+        public void Generate_ForABaselineJpegOverTheBudgetAndUnderTheCeiling_AdmitsTheScaledDecode()
+        {
+            // Arrange
+            var logger = new EventIdLogger<ImageThumbnailGenerator>();
+            var source = WriteJpegDeclaring(width: 8_000, height: 4_000);
+
+            // Act
+            _ = new ImageThumbnailGenerator(logger).Generate(
+                sourcePath: source,
+                targetPath: Path.Combine(_root, ".@__thumb", "large.jpg.jpg"),
+                request: Request());
+
+            // Assert
+            logger.EventIds.Should().Contain(ScaledDecodeAdmittedEventId,
+                "because a baseline JPEG of 32 MP decodes a row at a time, at an eighth of its size");
+        }
+
+        [Test]
+        public void Generate_ForABaselineJpegOverTheCeiling_RefusesItWithoutDecoding()
+        {
+            // Arrange
+            var logger = new EventIdLogger<ImageThumbnailGenerator>();
+            var source = WriteJpegDeclaring(width: 20_000, height: 20_000);
+
+            // Act
+            var thumbnail = new ImageThumbnailGenerator(logger).Generate(
+                sourcePath: source,
+                targetPath: Path.Combine(_root, ".@__thumb", "huge.jpg.jpg"),
+                request: Request());
+
+            // Assert
+            thumbnail.Should().BeNull("because 400 MP is past the ceiling whatever the layout");
+            logger.EventIds.Should().Contain(SourceOverCeilingEventId,
+                "because the refusal is logged with its reason");
+            logger.EventIds.Should().NotContain(ScaledDecodeAdmittedEventId,
+                "because the ceiling is tested before the layout can admit a scaled decode");
+        }
+
         private static ImageThumbnailGenerator Generator()
         {
             return new ImageThumbnailGenerator(NullLogger<ImageThumbnailGenerator>.Instance);
@@ -163,6 +205,31 @@ namespace DlnaServer.UnitTests.Media
                 Quality: 80,
                 Mime: DlnaMime.ImageJpeg,
                 StoreContent: false);
+        }
+
+        // A small baseline JPEG whose frame header claims another size; the codec reports what the header says.
+        private string WriteJpegDeclaring(int width, int height)
+        {
+            using var bitmap = new SKBitmap(64, 48, SKColorType.Rgba8888, SKAlphaType.Opaque);
+            bitmap.Erase(SKColors.CornflowerBlue);
+            using var encoded = bitmap.Encode(SKEncodedImageFormat.Jpeg, 80);
+            var bytes = encoded.ToArray();
+            var frame = 0;
+
+            while (bytes[frame] != 0xFF || bytes[frame + 1] != 0xC0)
+            {
+                frame++;
+            }
+
+            bytes[frame + 5] = (byte)(height >> 8);
+            bytes[frame + 6] = (byte)height;
+            bytes[frame + 7] = (byte)(width >> 8);
+            bytes[frame + 8] = (byte)width;
+
+            var path = Path.Combine(_root, $"declared-{width}x{height}.jpg");
+            File.WriteAllBytes(path, bytes);
+
+            return path;
         }
 
         private static void WritePng(string path)

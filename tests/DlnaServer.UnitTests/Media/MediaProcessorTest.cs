@@ -176,6 +176,25 @@ namespace DlnaServer.UnitTests.Media
                 });
         }
 
+        [Test]
+        public void ScaleFilter_FitsTheFrameIntoThePreviewWithoutEnlargingIt()
+        {
+            // Arrange
+            var request = new ThumbnailRequest(
+                MaxWidth: 480,
+                MaxHeight: 360,
+                Quality: 80,
+                Mime: DlnaMime.ImageJpeg,
+                StoreContent: false);
+
+            // Act
+            var filter = MediaProcessor.ScaleFilter(request);
+
+            // Assert
+            filter.Should().Be("-vf scale='min(480,iw)':'min(360,ih)':force_original_aspect_ratio=decrease",
+                "because ffmpeg must only ever shrink the frame to the preview's box, keeping its shape");
+        }
+
         private static MediaProcessingSettings Settings()
         {
             return new MediaProcessingSettings(

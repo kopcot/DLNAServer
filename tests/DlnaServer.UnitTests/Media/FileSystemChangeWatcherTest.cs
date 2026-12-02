@@ -17,6 +17,13 @@ namespace DlnaServer.UnitTests.Media
     [TestFixture]
     internal sealed class FileSystemChangeWatcherTest
     {
+        // FileSystemChangeWatcher.QueueCapacity, which is private.
+        private const int QueueCapacity = 10_000;
+
+        private const int ResyncRequestedEventId = 3;
+        private const int ContentChangeCoalescedEventId = 7;
+        private const int ExcludedChangeIgnoredEventId = 8;
+
         [Test]
         public void Publish_WhenTheQueueIsFull_AsksForAFullRescan()
         {
@@ -150,6 +157,302 @@ namespace DlnaServer.UnitTests.Media
                 "because a file's own content change is what lets the settle window see a copy still growing");
             raised!.Kind.Should().Be(FileChangeKind.CreatedOrChanged,
                 "because a content change is reported the same way as an arrival");
+        }
+
+        /// <summary>
+        /// A fast copy raises one content change per write. Each one used to take a queue slot, so a copy
+        /// past the queue capacity forced a full pass while the file was still being written.
+        /// </summary>
+        [Test]
+        public void Publish_ForManyWritesToOneFile_QueuesOneEventCarryingTheNewestWrite()
+        {
+            // Arrange
+            var time = new CountingTimeProvider();
+            using var watcher = new FileSystemChangeWatcher(
+                timeProvider: time,
+                logger: NullLogger<FileSystemChangeWatcher>.Instance);
+
+            // Act
+            for (var index = 0; index < QueueCapacity + 50; index++)
+            {
+                watcher.Publish(
+                    fullPath: "/media/movies/copying.mkv",
+                    oldFullPath: null,
+                    kind: FileChangeKind.CreatedOrChanged,
+                    excludedFolderNames: []);
+            }
+
+            // Assert
+            watcher.Events.TryRead(out var raised).Should().BeTrue(
+                "because the file did change");
+            raised!.OccurredTimestamp.Should().Be(time.Last,
+                "because the settle window has to restart on every write, so the event carries the newest one");
+            watcher.Events.TryRead(out _).Should().BeFalse(
+                "because the later writes fold into the event already queued rather than taking slots of their own");
+            watcher.ConsumeResyncRequest().Should().BeFalse(
+                "because one file being copied is not a lost event, and must not force a full pass mid-copy");
+        }
+
+        /// <summary>
+        /// A change refused by a full queue was never queued, so nothing will ever read it - and a later write
+        /// folding into it would leave that file deaf for the life of the process.
+        /// </summary>
+        [Test]
+        public void Publish_AfterAChangeTheFullQueueRefused_QueuesTheNextWriteToThatFile()
+        {
+            // Arrange
+            using var watcher = new FileSystemChangeWatcher(
+                timeProvider: new CountingTimeProvider(),
+                logger: NullLogger<FileSystemChangeWatcher>.Instance);
+
+            for (var index = 0; index < QueueCapacity; index++)
+            {
+                watcher.Publish(
+                    $"/media/fill-{index}.mkv",
+                    oldFullPath: null,
+                    kind: FileChangeKind.CreatedOrChanged,
+                    excludedFolderNames: []);
+            }
+
+            watcher.Publish("/media/refused.mkv", oldFullPath: null, kind: FileChangeKind.CreatedOrChanged, excludedFolderNames: []);
+
+            while (watcher.Events.TryRead(out _))
+            {
+            }
+
+            _ = watcher.ConsumeResyncRequest();
+
+            // Act
+            watcher.Publish("/media/refused.mkv", oldFullPath: null, kind: FileChangeKind.CreatedOrChanged, excludedFolderNames: []);
+
+            // Assert
+            watcher.Events.TryRead(out var raised).Should().BeTrue(
+                "because the refused change left nothing queued for this file to fold into");
+            raised!.FullPath.Should().Be("/media/refused.mkv",
+                "because the write after the overflow is this file's own");
+        }
+
+        /// <summary>
+        /// A write folded into a change while the full queue refuses it moves the entry on, so a cleanup that
+        /// matched the entry by value missed it and left the file folding every later write into nothing.
+        /// </summary>
+        [Test]
+        public void Publish_WhenAWriteFoldsInWhileTheFullQueueRefusesTheChange_QueuesTheNextWriteToThatFile()
+        {
+            // Arrange
+            const string RefusedPath = "/media/refused.mkv";
+            FileSystemChangeWatcher? watcher = null;
+            var hasFolded = false;
+            var logger = new EventIdLogger<FileSystemChangeWatcher>
+            {
+                // The resync request is logged inside the refused write, before its cleanup runs.
+                OnLogged = eventId =>
+                {
+                    if (eventId == ResyncRequestedEventId && !hasFolded)
+                    {
+                        hasFolded = true;
+                        watcher!.Publish(RefusedPath, oldFullPath: null, kind: FileChangeKind.CreatedOrChanged, excludedFolderNames: []);
+                    }
+                },
+            };
+
+            using var created = new FileSystemChangeWatcher(timeProvider: new CountingTimeProvider(), logger: logger);
+            watcher = created;
+
+            for (var index = 0; index < QueueCapacity; index++)
+            {
+                watcher.Publish(
+                    $"/media/fill-{index}.mkv",
+                    oldFullPath: null,
+                    kind: FileChangeKind.CreatedOrChanged,
+                    excludedFolderNames: []);
+            }
+
+            watcher.Publish(RefusedPath, oldFullPath: null, kind: FileChangeKind.CreatedOrChanged, excludedFolderNames: []);
+
+            while (watcher.Events.TryRead(out _))
+            {
+            }
+
+            _ = watcher.ConsumeResyncRequest();
+
+            // Act
+            watcher.Publish(RefusedPath, oldFullPath: null, kind: FileChangeKind.CreatedOrChanged, excludedFolderNames: []);
+
+            // Assert
+            hasFolded.Should().BeTrue("because the scenario needs a write folded in while the change was refused");
+            watcher.Events.TryRead(out var raised).Should().BeTrue(
+                "because the refused change's entry is removed by its owner, whatever write was folded into it");
+            raised!.FullPath.Should().Be(RefusedPath,
+                "because the write after the overflow is this file's own");
+        }
+
+        [Test]
+        public void Publish_AfterTheQueuedEventWasRead_QueuesTheNextWriteAgain()
+        {
+            // Arrange
+            using var watcher = new FileSystemChangeWatcher(
+                timeProvider: new CountingTimeProvider(),
+                logger: NullLogger<FileSystemChangeWatcher>.Instance);
+
+            watcher.Publish(
+                fullPath: "/media/movies/film.mkv",
+                oldFullPath: null,
+                kind: FileChangeKind.CreatedOrChanged,
+                excludedFolderNames: []);
+            _ = watcher.Events.TryRead(out _);
+
+            // Act
+            watcher.Publish(
+                fullPath: "/media/movies/film.mkv",
+                oldFullPath: null,
+                kind: FileChangeKind.CreatedOrChanged,
+                excludedFolderNames: []);
+
+            // Assert
+            watcher.Events.TryRead(out _).Should().BeTrue(
+                "because a write after the consumer took the event is a change it has not seen yet");
+        }
+
+        /// <summary>
+        /// A delete ends the run of writes before it. Folding the writes after it into the event queued before
+        /// it would leave the newest write with no event after the delete, and the path dated by the delete.
+        /// </summary>
+        [Test]
+        public void Publish_ForWritesAroundADelete_KeepsTheWritesAfterItBehindIt()
+        {
+            // Arrange
+            var time = new CountingTimeProvider();
+            using var watcher = new FileSystemChangeWatcher(
+                timeProvider: time,
+                logger: NullLogger<FileSystemChangeWatcher>.Instance);
+
+            // Act
+            watcher.Publish("/media/a.mkv", oldFullPath: null, kind: FileChangeKind.CreatedOrChanged, excludedFolderNames: []);
+            watcher.Publish("/media/a.mkv", oldFullPath: null, kind: FileChangeKind.Deleted, excludedFolderNames: []);
+            watcher.Publish("/media/a.mkv", oldFullPath: null, kind: FileChangeKind.CreatedOrChanged, excludedFolderNames: []);
+            watcher.Publish("/media/a.mkv", oldFullPath: null, kind: FileChangeKind.CreatedOrChanged, excludedFolderNames: []);
+
+            // Assert
+            var read = new List<FileChangeEvent>();
+
+            while (watcher.Events.TryRead(out var raised))
+            {
+                read.Add(raised);
+            }
+
+            read.Select(static e => e.Kind).Should().Equal(
+                [FileChangeKind.CreatedOrChanged, FileChangeKind.Deleted, FileChangeKind.CreatedOrChanged],
+                "because the order of a change, a delete and a new change is what the consumer settles on");
+            read[0].OccurredTimestamp.Should().Be(1,
+                "because the event queued before the delete keeps its own write");
+            read[2].OccurredTimestamp.Should().Be(time.Last,
+                "because the last write after the delete is what the path's settle window starts from");
+        }
+
+        /// <summary>
+        /// Writers race each other and the reader on the same path; the newest write must never be lost.
+        /// </summary>
+        [Test]
+        public async Task Publish_WhileWritersRaceTheReader_NeverLosesTheNewestWrite()
+        {
+            // Arrange
+            var time = new CountingTimeProvider();
+            using var watcher = new FileSystemChangeWatcher(
+                timeProvider: time,
+                logger: NullLogger<FileSystemChangeWatcher>.Instance);
+            var roundsLosingTheNewestWrite = 0;
+
+            // Act - many short rounds, each ending in a check, because only the last write of a burst is
+            // externally lost when it vanishes; a lost write in the middle is covered by the next one.
+            for (var round = 0; round < 2_000; round++)
+            {
+                var newestRead = 0L;
+                var isWriting = 1;
+
+                var reader = Task.Run(() =>
+                {
+                    while (Volatile.Read(ref isWriting) == 1)
+                    {
+                        while (watcher.Events.TryRead(out var raised))
+                        {
+                            newestRead = Math.Max(newestRead, raised.OccurredTimestamp);
+                        }
+                    }
+                });
+
+                var writers = Enumerable.Range(0, 3).Select(_ => Task.Run(() =>
+                {
+                    for (var index = 0; index < 20; index++)
+                    {
+                        watcher.Publish(
+                            fullPath: "/media/movies/copying.mkv",
+                            oldFullPath: null,
+                            kind: FileChangeKind.CreatedOrChanged,
+                            excludedFolderNames: []);
+                    }
+                })).ToArray();
+
+                await Task.WhenAll(writers);
+                Volatile.Write(ref isWriting, 0);
+                await reader;
+
+                while (watcher.Events.TryRead(out var raised))
+                {
+                    newestRead = Math.Max(newestRead, raised.OccurredTimestamp);
+                }
+
+                if (newestRead != time.Last)
+                {
+                    roundsLosingTheNewestWrite++;
+                }
+            }
+
+            // Assert
+            roundsLosingTheNewestWrite.Should().Be(0,
+                "because a write folded into an event the reader was taking must queue again rather than vanish");
+            watcher.ConsumeResyncRequest().Should().BeFalse(
+                "because writes to one file are one change, not a queue overflow");
+        }
+
+        [Test]
+        public void PublishChanged_ForAPathInAnExcludedFolder_AnnouncesNothingWithoutAskingTheDisc()
+        {
+            // Arrange
+            var logger = new EventIdLogger<FileSystemChangeWatcher>();
+            using var watcher = new FileSystemChangeWatcher(
+                timeProvider: TimeProvider.System,
+                logger: logger);
+
+            // Act - a preview the server writes into its own thumbnail folder.
+            watcher.PublishChanged(
+                fullPath: "/media/movies/.@__thumb/film.mkv.jpg",
+                excludedFolderNames: [".@__thumb"]);
+
+            // Assert
+            watcher.Events.TryRead(out _).Should().BeFalse(
+                "because nothing under an excluded folder is part of the library");
+            logger.EventIds.Should().Equal([ExcludedChangeIgnoredEventId],
+                "because the exclusion is decided before the folder test, which costs a stat per preview written");
+        }
+
+        [Test]
+        public void PublishChanged_ForAPathAlreadyQueued_FoldsWithoutAskingTheDisc()
+        {
+            // Arrange
+            var logger = new EventIdLogger<FileSystemChangeWatcher>();
+            using var watcher = new FileSystemChangeWatcher(timeProvider: new CountingTimeProvider(), logger: logger);
+
+            // A real folder, so the folder test would answer and log if it ran.
+            var folder = Path.GetTempPath();
+            watcher.Publish(folder, oldFullPath: null, kind: FileChangeKind.CreatedOrChanged, excludedFolderNames: []);
+
+            // Act
+            watcher.PublishChanged(fullPath: folder, excludedFolderNames: []);
+
+            // Assert
+            logger.EventIds.Should().Equal([ContentChangeCoalescedEventId],
+                "because a write to a path already queued only folds, without the exclusion or folder test");
         }
 
         [Test]
@@ -292,6 +595,19 @@ namespace DlnaServer.UnitTests.Media
             second.Should().BeFalse(
                 "because consuming the request must clear it, or every later tick would rescan the "
                 + "whole library for one historical overflow");
+        }
+
+        // Every reading is one more than the last, so a test can tell which write an event carries.
+        private sealed class CountingTimeProvider : TimeProvider
+        {
+            private long _last;
+
+            public long Last => Interlocked.Read(ref _last);
+
+            public override long GetTimestamp()
+            {
+                return Interlocked.Increment(ref _last);
+            }
         }
     }
 }

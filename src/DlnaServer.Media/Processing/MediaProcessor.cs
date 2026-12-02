@@ -1,3 +1,4 @@
+using System.Globalization;
 using DlnaServer.Core.Contracts;
 using DlnaServer.Core.Contracts.Processing;
 using DlnaServer.Core.Dlna;
@@ -37,6 +38,10 @@ namespace DlnaServer.Media.Processing
         // The ffprobe call, a seam only so a test can make it time out: Xabe's entry point is static and
         // refuses to run without real binaries, so the timeout arm is otherwise unreachable in a test.
         private readonly Func<string, CancellationToken, Task<IMediaInfo>> _getMediaInfo;
+
+        // Two slots per processing worker - MaxWorkers is 2 - so each worker's metadata probe is still there
+        // when the same visit asks for the preview.
+        private readonly ProbeMemo _probes = new(capacity: 4);
 
         public MediaProcessor(
             IFFmpegProvisioner ffmpeg,
@@ -107,7 +112,14 @@ namespace DlnaServer.Media.Processing
             {
                 using var timeout = CreateTimeout(cancellationToken);
 
+                // Read before the probe, so a file that changes while it is probed does not match afterwards.
+                var hasStamp = TryReadStamp(filePath, out var sizeInBytes, out var lastWriteUtc);
                 var info = await _getMediaInfo(filePath, timeout.Token);
+
+                if (hasStamp)
+                {
+                    _probes.Remember(filePath, sizeInBytes, lastWriteUtc, info);
+                }
 
                 return new MediaMetadataResult(
                     MapAudioStreams(info),
@@ -265,6 +277,7 @@ namespace DlnaServer.Media.Processing
                     var conversion = FFmpeg.Conversions.New()
                         .AddParameter(ProtocolWhitelist, ParameterPosition.PreInput)
                         .AddStream(videoStream.SetOutputFramesCount(1).SetSeek(captureAt))
+                        .AddParameter(ScaleFilter(request), ParameterPosition.PostInput)
                         .SetOutput(framePath);
 
                     // A fast preset: this extracts one frame, and the reference used VerySlow here, which is
@@ -344,6 +357,24 @@ namespace DlnaServer.Media.Processing
             }
         }
 
+        /// <summary>
+        /// The filter that has ffmpeg scale the frame down to fit the preview, never up.
+        /// </summary>
+        /// <remarks>
+        /// The frame used to leave ffmpeg at full resolution - a 2-15 MB PNG written beside the media and
+        /// decoded whole by Skia, a full-size native buffer per worker - only to be shrunk to a few hundred
+        /// pixels. Skia still resizes and encodes the result, so the preview's size and format are decided
+        /// where they always were; only the resampling of the first step moves into ffmpeg. Applied after
+        /// ffmpeg's own rotation, so <c>iw</c> and <c>ih</c> are the frame as it is shown. The quotes are
+        /// ffmpeg's, protecting the commas; no shell or argument parser strips them on the way.
+        /// </remarks>
+        internal static string ScaleFilter(ThumbnailRequest request)
+        {
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"-vf scale='min({request.MaxWidth},iw)':'min({request.MaxHeight},ih)':force_original_aspect_ratio=decrease");
+        }
+
         internal static string ContainerTagArguments(string filePath)
         {
             return $"-v quiet {ProtocolWhitelist} -show_entries format_tags:stream=index:stream_tags -of json \"{filePath}\"";
@@ -387,6 +418,7 @@ namespace DlnaServer.Media.Processing
                     return FFmpeg.Conversions.New()
                         .AddParameter(ProtocolWhitelist, ParameterPosition.PreInput)
                         .AddStream(artwork)
+                        .AddParameter(ScaleFilter(request), ParameterPosition.PostInput)
                         .SetOutput(framePath);
                 },
                 cancellationToken);
@@ -430,10 +462,10 @@ namespace DlnaServer.Media.Processing
                 // stopped the whole processing loop, and with MaxWorkers at 2 it takes only two such
                 // files to stop it for good.
                 //
-                // It costs no extra work: Snapshot probed internally on every call anyway, so skipping
-                // our own probe when knownDuration was supplied saved nothing - the fork and exec
-                // happened regardless, just untimed and invisible. This is one probe either way.
-                var info = await _getMediaInfo(filePath, timeout.Token);
+                // The probe the same visit's metadata half ran is reused when the file has not changed
+                // since (ProbeMemo), so a new video costs one stream probe, not two. A thumbnail-only
+                // visit - a rebuild, a retry, metadata already current - still probes here, under the timeout.
+                var info = TakeRememberedProbe(filePath) ?? await _getMediaInfo(filePath, timeout.Token);
                 var conversion = buildConversion(info, framePath);
 
                 if (conversion is null)
@@ -516,6 +548,47 @@ namespace DlnaServer.Media.Processing
             return string.Equals(paramName, "destinationArray", StringComparison.Ordinal)
                 && stackTrace is not null
                 && stackTrace.Contains("Xabe.FFmpeg.FFmpegWrapper", StringComparison.Ordinal);
+        }
+
+        private IMediaInfo? TakeRememberedProbe(string filePath)
+        {
+            if (TryReadStamp(filePath, out var sizeInBytes, out var lastWriteUtc)
+                && _probes.TryTake(filePath, sizeInBytes, lastWriteUtc, out var info))
+            {
+                LogProbeReused(filePath);
+                return info;
+            }
+
+            LogProbeNotRemembered(filePath);
+            return null;
+        }
+
+        // Size and write time, the pair a remembered probe is matched on. False when the file cannot be
+        // read, which only means the probe is neither remembered nor reused.
+        private static bool TryReadStamp(
+            string filePath,
+            out long sizeInBytes,
+            out DateTime lastWriteUtc)
+        {
+            try
+            {
+                var file = new FileInfo(filePath);
+
+                if (file.Exists)
+                {
+                    sizeInBytes = file.Length;
+                    lastWriteUtc = file.LastWriteTimeUtc;
+                    return true;
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Falls through: no stamp, so the probe simply runs.
+            }
+
+            sizeInBytes = 0;
+            lastWriteUtc = default;
+            return false;
         }
 
         /// <summary>

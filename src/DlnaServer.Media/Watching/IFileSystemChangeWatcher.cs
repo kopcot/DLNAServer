@@ -10,6 +10,11 @@ namespace DlnaServer.Media.Watching
     /// <remarks>
     /// Reports raw events. Debouncing, coalescing and deciding what to do about them belong to the
     /// consumer, which keeps this side free of timing logic and therefore testable.
+    /// <para>
+    /// One exception: repeated content changes of a path still waiting in <see cref="Events"/> are folded
+    /// into the waiting event, which then carries the newest write's timestamp. A fast copy raises one per
+    /// write, and holding each one overflowed the bounded queue into a full rescan mid-copy.
+    /// </para>
     /// </remarks>
     public interface IFileSystemChangeWatcher
     {

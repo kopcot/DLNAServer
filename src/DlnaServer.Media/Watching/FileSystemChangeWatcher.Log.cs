@@ -47,5 +47,24 @@ namespace DlnaServer.Media.Watching
             Message = "Ignored a content change reported for the folder '{Path}': the entry inside it that changed "
                 + "reports itself")]
         private partial void LogFolderChangeIgnored(string path);
+
+        /// <remarks>
+        /// Trace: a file being copied raises one of these per write.
+        /// </remarks>
+        [LoggerMessage(
+            EventId = 7,
+            Level = LogLevel.Trace,
+            Message = "Folded a content change of '{Path}' into the one already queued for it; its settle window "
+                + "restarts from this write")]
+        private partial void LogContentChangeCoalesced(string path);
+
+        /// <remarks>
+        /// Trace: every preview the server writes into its own thumbnail folder raises one of these.
+        /// </remarks>
+        [LoggerMessage(
+            EventId = 8,
+            Level = LogLevel.Trace,
+            Message = "Ignored a content change of '{Path}': it is under an excluded folder")]
+        private partial void LogExcludedChangeIgnored(string path);
     }
 }

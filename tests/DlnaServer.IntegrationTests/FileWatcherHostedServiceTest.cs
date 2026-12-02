@@ -6,6 +6,7 @@ using DlnaServer.Core.Hosting;
 using DlnaServer.Host.Indexing;
 using DlnaServer.Media.Watching;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DlnaServer.IntegrationTests
@@ -25,6 +26,8 @@ namespace DlnaServer.IntegrationTests
     internal sealed class FileWatcherHostedServiceTest
     {
         private const string MediaRoot = "/share/Media";
+        private const int WatchTargetsReadEventId = 14;
+        private const int PendingTrimmedEventId = 15;
 
         private static readonly DateTimeOffset _start = new(2026, 9, 8, 12, 0, 0, TimeSpan.Zero);
 
@@ -52,7 +55,19 @@ namespace DlnaServer.IntegrationTests
             _options.Library.FileSettleSeconds = 30;
             _options.Library.SourceFolders = ["/share/Media"];
 
-            _service = new FileWatcherHostedService(
+            _service = CreateService(NullLogger<FileWatcherHostedService>.Instance);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            _service.Dispose();
+            _provider.Dispose();
+        }
+
+        private FileWatcherHostedService CreateService(ILogger<FileWatcherHostedService> logger)
+        {
+            return new FileWatcherHostedService(
                 _watcher,
                 _provider.GetRequiredService<IServiceScopeFactory>(),
                 new StaticOptionsMonitor<DlnaOptions>(_options),
@@ -62,14 +77,22 @@ namespace DlnaServer.IntegrationTests
                     configurationPath: InMediaRoot("config.json"),
                     databaseConnectionString: $"Data Source={InMediaRoot("dlna.sqlite")};Pooling=True"),
                 _sourceFolders,
-                NullLogger<FileWatcherHostedService>.Instance);
+                logger);
         }
 
-        [TearDown]
-        public void TearDown()
+        // A service of its own that logs into the provider returned, for the tests that assert a decision's log line.
+        private (FileWatcherHostedService Service, RecordingLoggerProvider Logs, ILoggerFactory Factory) CreateLoggingService()
         {
-            _service.Dispose();
-            _provider.Dispose();
+            var logs = new RecordingLoggerProvider();
+            var factory = LoggerFactory.Create(builder => builder.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+
+            return (CreateService(factory.CreateLogger<FileWatcherHostedService>()), logs, factory);
+        }
+
+        private static int CountEvent(RecordingLoggerProvider logs, int eventId)
+        {
+            return logs.Entries.Count(entry =>
+                entry.Category == typeof(FileWatcherHostedService).FullName && entry.EventId.Id == eventId);
         }
 
         // Full, as the watch reports paths: on Windows a rooted path without a drive gains one.
@@ -133,6 +156,58 @@ namespace DlnaServer.IntegrationTests
                 "because the change has settled and the settling has gone quiet");
             _indexer.Passes.Should().Be(1,
                 "because a batch of settled changes is answered by exactly one full pass");
+        }
+
+        [TestCase(2_000, 1)]
+        [TestCase(10, 0)]
+        public void CollectSettled_OnceEveryPendingChangeHasSettled_GivesBackOnlyTheRoomOfABulkImport(
+            int changes,
+            int expectedTrims)
+        {
+            // Arrange
+            var (service, logs, factory) = CreateLoggingService();
+            using var ownedFactory = factory;
+            using var ownedService = service;
+
+            for (var index = 0; index < changes; index++)
+            {
+                Raise($"/share/Media/import/film-{index}.mkv");
+            }
+
+            service.Drain(cancellationToken: CancellationToken.None);
+
+            // Act
+            _time.Advance(TimeSpan.FromSeconds(31));
+            service.CollectSettled();
+
+            // Assert
+            CountEvent(logs, PendingTrimmedEventId).Should().Be(expectedTrims,
+                "because a dictionary never shrinks on its own, so a bulk import kept its arrays for the life "
+                + "of the process - but everyday changes must not pay for a regrow");
+        }
+
+        [Test]
+        public void RefreshWatch_OnTicksOverUnchangedFolders_ReadsTheConfiguredFoldersOnlyWhenTheyChange()
+        {
+            // Arrange
+            var (service, logs, factory) = CreateLoggingService();
+            using var ownedFactory = factory;
+            using var ownedService = service;
+
+            // Act - three ticks over the same folders, then a folder added to the same options instance.
+            service.RefreshWatch();
+            service.RefreshWatch();
+            service.RefreshWatch();
+
+            _options.Library.SourceFolders.Add("/share/Music");
+            service.RefreshWatch();
+
+            // Assert
+            CountEvent(logs, WatchTargetsReadEventId).Should().Be(2,
+                "because a tick over the folders it already read reuses the resolved paths, every two seconds "
+                + "for the life of the process, and only a change reads them again");
+            _watcher.Restarts.Should().Be(2,
+                "because the folder added in place, without a new options instance, must still move the watch");
         }
 
         /// <summary>

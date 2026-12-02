@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 using DlnaServer.Core.Contracts;
 using DlnaServer.Core.Contracts.Watching;
@@ -32,6 +33,18 @@ namespace DlnaServer.Media.Watching
         private readonly ConcurrentBag<FileSystemWatcher> _watchers = [];
 
         private readonly Channel<FileChangeEvent> _channel;
+        private readonly CoalescingReader _reader;
+
+        /// <summary>
+        /// Content changes still in the channel, per path: the event that carries it and the newest write.
+        /// </summary>
+        /// <remarks>
+        /// A fast copy raises one <c>Changed</c> per write. Each one used to take a slot, so a copy past
+        /// <see cref="QueueCapacity"/> writes within a tick forced a full pass while the file was still being
+        /// written. A repeat now only moves the newest write forward, which the reader hands out with the event.
+        /// </remarks>
+        private readonly ConcurrentDictionary<string, QueuedChange> _queuedChanges = new(StringComparer.Ordinal);
+
         private readonly TimeProvider _timeProvider;
         private readonly ILogger<FileSystemChangeWatcher> _logger;
         private int _resyncRequested;
@@ -55,9 +68,10 @@ namespace DlnaServer.Media.Watching
                     // same trap and has always used Wait.
                     FullMode = BoundedChannelFullMode.Wait,
                 });
+            _reader = new CoalescingReader(this);
         }
 
-        public ChannelReader<FileChangeEvent> Events => _channel.Reader;
+        public ChannelReader<FileChangeEvent> Events => _reader;
 
         public bool ConsumeResyncRequest()
         {
@@ -181,6 +195,7 @@ namespace DlnaServer.Media.Watching
                 // unrelated change happened to trigger a full pass.
                 if (oldFullPath is not null && !PathExclusion.IsExcluded(oldFullPath, excludedFolderNames))
                 {
+                    ForgetQueuedChange(oldFullPath);
                     Write(new FileChangeEvent(oldFullPath, null, FileChangeKind.Deleted, _timeProvider.GetTimestamp()));
                 }
 
@@ -191,7 +206,68 @@ namespace DlnaServer.Media.Watching
             // mixing the two left it as the one part of this service a test clock could not drive. A
             // monotonic reading rather than the wall clock, because an NTP step must not decide whether
             // a file has finished copying - see FileChangeEvent.
-            Write(new FileChangeEvent(fullPath, oldFullPath, kind, _timeProvider.GetTimestamp()));
+            var timestamp = _timeProvider.GetTimestamp();
+
+            if (IsContentChange(kind, oldFullPath))
+            {
+                PublishContentChange(fullPath, timestamp);
+                return;
+            }
+
+            // A delete or rename ends the run of writes before it: a write after it is a new change, and folding
+            // it into the event queued before the delete would date the path by a write the delete already ended.
+            ForgetQueuedChange(fullPath);
+
+            if (oldFullPath is not null)
+            {
+                ForgetQueuedChange(oldFullPath);
+            }
+
+            Write(new FileChangeEvent(fullPath, oldFullPath, kind, timestamp));
+        }
+
+        // Queues a content change, or folds it into the one already queued for the same path.
+        private void PublishContentChange(string fullPath, long timestamp)
+        {
+            FileChangeEvent? raised = null;
+
+            // Lock-free: a reader taking the queued entry between the read and the update fails TryUpdate, and
+            // the next round queues a fresh event instead of updating one nobody will read.
+            while (true)
+            {
+                if (_queuedChanges.TryGetValue(fullPath, out var queued))
+                {
+                    // A writer racing this one may already have folded in a later write; never move it back.
+                    if (queued.NewestTimestamp >= timestamp
+                        || _queuedChanges.TryUpdate(fullPath, new QueuedChange(queued.Owner, timestamp), queued))
+                    {
+                        LogContentChangeCoalesced(fullPath);
+                        return;
+                    }
+
+                    continue;
+                }
+
+                raised ??= new FileChangeEvent(fullPath, null, FileChangeKind.CreatedOrChanged, timestamp);
+
+                if (_queuedChanges.TryAdd(fullPath, new QueuedChange(raised, timestamp)))
+                {
+                    break;
+                }
+            }
+
+            if (!Write(raised))
+            {
+                // Not queued, so nothing will ever read the entry; the rescan Write asked for covers the change.
+                // By owner, not by value: a racing writer may have folded a later write in meanwhile.
+                _ = TakeOwnedEntry(fullPath, raised);
+            }
+        }
+
+        private void ForgetQueuedChange(string fullPath)
+        {
+            // The queued event keeps its own timestamp; only later writes stop folding into it.
+            _ = _queuedChanges.TryRemove(fullPath, out _);
         }
 
         /// <summary>
@@ -208,6 +284,21 @@ namespace DlnaServer.Media.Watching
             string fullPath,
             IReadOnlyList<string> excludedFolderNames)
         {
+            // A write to a path already queued only folds, so it skips both tests: a copy raises one per write.
+            if (_queuedChanges.ContainsKey(fullPath))
+            {
+                PublishContentChange(fullPath, _timeProvider.GetTimestamp());
+                return;
+            }
+
+            // Before the folder test: a change has no old path, so Publish would drop an excluded one anyway,
+            // and the server's own preview writes into .@__thumb each cost a stat here first.
+            if (PathExclusion.IsExcluded(fullPath, excludedFolderNames))
+            {
+                LogExcludedChangeIgnored(fullPath);
+                return;
+            }
+
             if (Directory.Exists(fullPath))
             {
                 LogFolderChangeIgnored(fullPath);
@@ -217,16 +308,18 @@ namespace DlnaServer.Media.Watching
             Publish(fullPath, oldFullPath: null, FileChangeKind.CreatedOrChanged, excludedFolderNames);
         }
 
-        private void Write(FileChangeEvent raised)
+        private bool Write(FileChangeEvent raised)
         {
             if (_channel.Writer.TryWrite(raised))
             {
-                return;
+                return true;
             }
 
             // The queue is full. Individual events are now unreliable, so ask for a full rescan rather
             // than let the index drift silently.
             RequestResync();
+
+            return false;
         }
 
         /// <summary>
@@ -253,6 +346,89 @@ namespace DlnaServer.Media.Watching
             {
                 LogResyncRequested();
             }
+        }
+
+        private static bool IsContentChange(FileChangeKind kind, string? oldFullPath)
+        {
+            return kind == FileChangeKind.CreatedOrChanged && oldFullPath is null;
+        }
+
+        // The event as the consumer sees it: a content change carries the newest write folded into it.
+        private FileChangeEvent TakeNewestWrite(FileChangeEvent raised)
+        {
+            if (!IsContentChange(raised.Kind, raised.OldFullPath))
+            {
+                return raised;
+            }
+
+            // Only the event that owns the entry takes it. An older event for the same path, queued before a
+            // delete, keeps its own timestamp, and the entry stays for the event queued after the delete.
+            var queued = TakeOwnedEntry(raised.FullPath, raised);
+
+            return queued is null || queued.NewestTimestamp == raised.OccurredTimestamp
+                ? raised
+                : raised with { OccurredTimestamp = queued.NewestTimestamp };
+        }
+
+        // Removes the path's entry if, and only if, owner owns it - whatever write was folded in last.
+        private QueuedChange? TakeOwnedEntry(string fullPath, FileChangeEvent owner)
+        {
+            while (_queuedChanges.TryGetValue(fullPath, out var queued) && ReferenceEquals(queued.Owner, owner))
+            {
+                if (_queuedChanges.TryRemove(KeyValuePair.Create(fullPath, queued)))
+                {
+                    return queued;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// The channel's reader, handing each content change out with the newest write folded into it.
+        /// </summary>
+        private sealed class CoalescingReader : ChannelReader<FileChangeEvent>
+        {
+            private readonly FileSystemChangeWatcher _owner;
+
+            public CoalescingReader(FileSystemChangeWatcher owner)
+            {
+                _owner = owner;
+            }
+
+            public override Task Completion => _owner._channel.Reader.Completion;
+
+            public override bool TryRead([MaybeNullWhen(false)] out FileChangeEvent item)
+            {
+                if (!_owner._channel.Reader.TryRead(out var raised))
+                {
+                    item = null;
+                    return false;
+                }
+
+                item = _owner.TakeNewestWrite(raised);
+                return true;
+            }
+
+            public override ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default)
+            {
+                return _owner._channel.Reader.WaitToReadAsync(cancellationToken);
+            }
+        }
+
+        // A class, so the dictionary compares entries by reference: FileChangeEvent is a record, and two
+        // equal-valued events would let a stale TryUpdate or TryRemove act on an entry it does not own.
+        private sealed class QueuedChange
+        {
+            public QueuedChange(FileChangeEvent owner, long newestTimestamp)
+            {
+                Owner = owner;
+                NewestTimestamp = newestTimestamp;
+            }
+
+            public FileChangeEvent Owner { get; }
+
+            public long NewestTimestamp { get; }
         }
     }
 }

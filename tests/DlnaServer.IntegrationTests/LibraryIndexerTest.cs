@@ -34,6 +34,8 @@ namespace DlnaServer.IntegrationTests
         private const int OverrideCutShortEventId = 24;
         private const int TotalsDerivedEventId = 26;
         private const int TotalsCountedEventId = 27;
+        private const int ScanBatchDescribedEventId = 28;
+        private const int FolderListedForAbsenceEventId = 29;
         private const int OverrideStoppedByFailureEventId = 25;
 
         // MediaDirectoryRepository's: a source-folder listing left out a folder no longer configured.
@@ -279,6 +281,76 @@ namespace DlnaServer.IntegrationTests
                 ],
                 "because a pass whose walks saw everything takes its totals from them, and only a move or a "
                 + "folder delete, which the walks cannot count, falls back to counting");
+        }
+
+        /// <summary>
+        /// The scan is two-phase: paths first, and only those the index does not hold are read from disc.
+        /// An indexed file is stat()ed by reconciliation anyway, so the scan reading it too was a second
+        /// status read per file on every pass.
+        /// </summary>
+        [Test]
+        public async Task IndexAsync_OnAPassOverAnIndexedLibrary_ReadsNoIndexedFileFromDisc()
+        {
+            // Arrange
+            CreateFile(Path.Combine("movies", "film.mkv"), sizeInBytes: 100);
+            CreateFile(Path.Combine("movies", "second.mkv"), sizeInBytes: 101);
+            CreateFile(Path.Combine("music", "song.mp3"), sizeInBytes: 102);
+            _ = await IndexAsync();
+            CreateFile(Path.Combine("movies", "arrival.mkv"), sizeInBytes: 103);
+            var before = _logs.Entries.Count;
+
+            // Act
+            _ = await IndexAsync();
+
+            // Assert
+            var batches = _logs.Entries.Skip(before)
+                .Where(static entry => entry.Category == typeof(LibraryIndexer).FullName
+                    && entry.EventId.Id == ScanBatchDescribedEventId)
+                .Select(static entry => entry.Message)
+                .ToArray();
+
+            batches.Should().Equal(
+                ["Scan batch of 4 path(s): 3 already indexed, 1 read from disc"],
+                "because only the one arrival is unknown to the index, so only it needs its size and dates");
+            (await Files().CountAsync(CancellationToken.None)).Should().Be(4,
+                "because the arrival is still inserted, described from disc as before");
+        }
+
+        /// <summary>
+        /// Several files gone from one folder cost one listing of it, not one per file.
+        /// </summary>
+        [Test]
+        public async Task IndexAsync_WhenSeveralFilesOfOneFolderGo_ListsThatFolderOnce()
+        {
+            // Arrange
+            var gone = new List<string>();
+
+            for (var index = 0; index < 5; index++)
+            {
+                gone.Add(CreateFile(Path.Combine("photos", $"shot{index}.jpg"), sizeInBytes: 100 + index));
+            }
+
+            CreateFile(Path.Combine("photos", "kept.jpg"), sizeInBytes: 200);
+            _ = await IndexAsync();
+
+            foreach (var path in gone)
+            {
+                File.Delete(path);
+            }
+
+            var before = _logs.Entries.Count;
+
+            // Act
+            _ = await IndexAsync();
+
+            // Assert
+            var listings = _logs.Entries.Skip(before)
+                .Count(static entry => entry.Category == typeof(LibraryIndexer).FullName
+                    && entry.EventId.Id == FolderListedForAbsenceEventId);
+
+            listings.Should().Be(1, "because the folder's names are read once and every missing file asks that list");
+            (await Files().CountAsync(CancellationToken.None)).Should().Be(1,
+                "because the five files are definitely gone from a folder that answered, and the survivor stays");
         }
 
         [Test]

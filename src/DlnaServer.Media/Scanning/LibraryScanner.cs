@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using DlnaServer.Core.Contracts.Scanning;
 using DlnaServer.Core.Dlna;
 using DlnaServer.Core.Files;
@@ -53,6 +54,21 @@ namespace DlnaServer.Media.Scanning
             LibraryScanRequest options,
             CancellationToken cancellationToken = default)
         {
+            foreach (var path in EnumerateFilePaths(options, cancellationToken))
+            {
+                var scanned = Describe(path, options);
+
+                if (scanned is not null)
+                {
+                    yield return scanned;
+                }
+            }
+        }
+
+        public IEnumerable<string> EnumerateFilePaths(
+            LibraryScanRequest options,
+            CancellationToken cancellationToken = default)
+        {
             ArgumentNullException.ThrowIfNull(options);
 
             foreach (var sourceFolder in options.SourceFolders)
@@ -63,9 +79,9 @@ namespace DlnaServer.Media.Scanning
                     continue;
                 }
 
-                foreach (var file in EnumerateFolder(sourceFolder, options, cancellationToken))
+                foreach (var path in EnumerateFolder(sourceFolder, options, cancellationToken))
                 {
-                    yield return file;
+                    yield return path;
                 }
             }
         }
@@ -113,11 +129,11 @@ namespace DlnaServer.Media.Scanning
                 // every watcher event.
                 var seen = new HashSet<string>(StringComparer.Ordinal) { root };
 
-                foreach (var path in Directory.EnumerateFiles(sourceFolder, "*", _enumerationOptions))
+                foreach (var path in Walk(sourceFolder, options, includeSubtitles: false))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    if (!IsMediaCandidate(path, options))
+                    if (path is null)
                     {
                         continue;
                     }
@@ -145,20 +161,73 @@ namespace DlnaServer.Media.Scanning
                 : null;
         }
 
+        /// <summary>
+        /// The walk both enumerations share: every file under a source folder, as its full path when it
+        /// is a candidate and null when it is not, without reading anything about it.
+        /// </summary>
         /// <remarks>
-        /// The path-only half of <see cref="TryDescribe"/>: same exclusion and same extension mapping,
-        /// without touching the disc.
+        /// The path-only half of <see cref="Describe"/>: same exclusion and same extension mapping,
+        /// without touching the disc. The extension is tested first, so a file that is not media never
+        /// has its full path built.
+        /// <para>
+        /// An excluded folder is not entered, rather than walked and every file in it filtered: a NAS
+        /// library holds a <c>.@__thumb</c> beside every media folder, so filtering afterwards read every
+        /// preview on every pass, twice. Equivalent to the per-file test, because an entry that matches a
+        /// folder's path matches every path under it on the same segment boundaries - and the per-file
+        /// test still runs, for an entry naming a file.
+        /// </para>
         /// </remarks>
-        private static bool IsMediaCandidate(string path, LibraryScanRequest options)
+        private FileSystemEnumerable<string?> Walk(
+            string sourceFolder,
+            LibraryScanRequest options,
+            bool includeSubtitles)
         {
-            if (PathExclusion.IsExcluded(path, options.ExcludedFolderNames))
+            return new FileSystemEnumerable<string?>(
+                sourceFolder,
+                (ref FileSystemEntry entry) =>
+                {
+                    // Built once, and only for a candidate: the predicate below has already tested the extension.
+                    var path = entry.ToFullPath();
+
+                    return PathExclusion.IsExcluded(path, options.ExcludedFolderNames)
+                        ? null
+                        : path;
+                },
+                _enumerationOptions)
+            {
+                ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory && IsCandidate(ref entry, options, includeSubtitles),
+                ShouldRecursePredicate = (ref FileSystemEntry entry) => ShouldDescend(entry.ToFullPath(), options),
+            };
+        }
+
+        private static bool IsCandidate(
+            ref FileSystemEntry entry,
+            LibraryScanRequest options,
+            bool includeSubtitles)
+        {
+            var extension = Path.GetExtension(entry.FileName);
+
+            if (extension.IsEmpty)
             {
                 return false;
             }
 
-            var extension = Path.GetExtension(path);
+            var extensionText = extension.ToString();
 
-            return extension.Length > 0 && TryResolveMime(extension, options, out _);
+            return TryResolveMime(extensionText, options, out _)
+                || (includeSubtitles && SubtitleMatcher.IsScanned(extensionText, options.SubtitleTypes));
+        }
+
+        private bool ShouldDescend(string folderPath, LibraryScanRequest options)
+        {
+            if (!PathExclusion.IsExcluded(folderPath, options.ExcludedFolderNames))
+            {
+                return true;
+            }
+
+            LogExcludedFolderSkipped(folderPath);
+
+            return false;
         }
 
         /// <summary>
@@ -169,26 +238,27 @@ namespace DlnaServer.Media.Scanning
         /// <c>Dictionary&lt;DlnaMime, HashSet&lt;string&gt;&gt;</c> of every path and then copied it into
         /// arrays, holding a 20,000-file library in memory twice before a single row was written.
         /// </remarks>
-        private IEnumerable<ScannedFile> EnumerateFolder(
+        private IEnumerable<string> EnumerateFolder(
             string sourceFolder,
             LibraryScanRequest options,
             CancellationToken cancellationToken)
         {
-            foreach (var path in Directory.EnumerateFiles(sourceFolder, "*", _enumerationOptions))
+            foreach (var path in Walk(sourceFolder, options, includeSubtitles: true))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var scanned = TryDescribe(path, options);
-
-                if (scanned is not null)
+                if (path is not null)
                 {
-                    yield return scanned;
+                    yield return path;
                 }
             }
         }
 
-        private ScannedFile? TryDescribe(string path, LibraryScanRequest options)
+        public ScannedFile? Describe(string path, LibraryScanRequest options)
         {
+            ArgumentNullException.ThrowIfNull(path);
+            ArgumentNullException.ThrowIfNull(options);
+
             if (PathExclusion.IsExcluded(path, options.ExcludedFolderNames))
             {
                 return null;

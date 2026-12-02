@@ -75,5 +75,17 @@ namespace DlnaServer.Media.Processing
             Message = "'{FilePath}' is a playlist, so ffmpeg is not run on it: it would open every address the "
                 + "playlist names")]
         private partial void LogPlaylistNotProbed(string filePath);
+
+        [LoggerMessage(
+            EventId = 12,
+            Level = LogLevel.Debug,
+            Message = "Reused this visit's probe of '{FilePath}' for its preview instead of running ffprobe again")]
+        private partial void LogProbeReused(string filePath);
+
+        [LoggerMessage(
+            EventId = 13,
+            Level = LogLevel.Debug,
+            Message = "No current probe of '{FilePath}' to reuse for its preview, so ffprobe runs")]
+        private partial void LogProbeNotRemembered(string filePath);
     }
 }

@@ -99,6 +99,15 @@ namespace DlnaServer.Host.Indexing
         /// </remarks>
         private static readonly TimeSpan _faultHealthyPeriod = TimeSpan.FromHours(1);
 
+        /// <summary>
+        /// Capacity above which an emptied pending set gives its arrays back.
+        /// </summary>
+        /// <remarks>
+        /// A bulk import of 25,000 files grew it to about a megabyte, on the large object heap; everyday changes
+        /// stay far below this, so they never pay for a regrow.
+        /// </remarks>
+        private const int PendingTrimCapacity = 1_024;
+
         private readonly IFileSystemChangeWatcher _watcher;
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly IOptionsMonitor<DlnaOptions> _options;
@@ -153,6 +162,11 @@ namespace DlnaServer.Host.Indexing
         private WatchTargets _watched = new([], []);
         private IReadOnlyList<string> _attached = [];
         private long _lastAttachTimestamp;
+
+        // What configuration last read as, so a tick reading the same folders reuses the normalised targets
+        // instead of resolving every path again every two seconds: the raw source folders, and the targets.
+        private string[] _readSourceFolders = [];
+        private WatchTargets? _readTargets;
 
         // The source folders that attached AND were present with something in them when the watch was
         // built. A folder that attached empty may be the bare mountpoint of a share that is not mounted
@@ -424,9 +438,24 @@ namespace DlnaServer.Host.Indexing
         {
             var library = _options.CurrentValue.Library;
 
-            return new WatchTargets(
+            // Compared by content rather than by options instance, so a list edited in place is still seen.
+            // Source folders against the raw copy, since the targets hold them normalised; exclusions as they are.
+            if (_readTargets is not null
+                && library.SourceFolders.SequenceEqual(_readSourceFolders, StringComparer.Ordinal)
+                && library.ExcludeFolders.SequenceEqual(_readTargets.ExcludeFolders, StringComparer.Ordinal))
+            {
+                return _readTargets;
+            }
+
+            var targets = new WatchTargets(
                 [.. LibraryIndexer.NormaliseSourceFolders(library.SourceFolders)],
                 [.. library.ExcludeFolders]);
+
+            _readSourceFolders = [.. library.SourceFolders];
+            _readTargets = targets;
+            LogWatchTargetsRead(targets.SourceFolders.Length, targets.ExcludeFolders.Length);
+
+            return targets;
         }
 
         /// <summary>
@@ -563,6 +592,15 @@ namespace DlnaServer.Host.Indexing
             {
                 _awaitingCount++;
                 _ = _pending.Remove(path);
+            }
+
+            // A dictionary never shrinks on its own, so a bulk import kept its arrays for the life of the process.
+            var capacity = _pending.EnsureCapacity(0);
+
+            if (_pending.Count == 0 && capacity > PendingTrimCapacity)
+            {
+                _pending.TrimExcess();
+                LogPendingTrimmed(capacity);
             }
 
             var now = _timeProvider.GetTimestamp();

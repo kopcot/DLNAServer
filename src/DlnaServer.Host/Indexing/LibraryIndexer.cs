@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using DlnaServer.Core.Configuration;
 using DlnaServer.Core.Delivery;
 using DlnaServer.Core.Contracts;
@@ -26,6 +27,14 @@ namespace DlnaServer.Host.Indexing
         /// 20,000-file library never sits in memory at once.
         /// </summary>
         private const int BatchSize = 500;
+
+        // What Directory.EnumerateFileSystemEntries used before the listing was memoised: nothing skipped,
+        // and an unreadable folder throws rather than answering empty.
+        private static readonly EnumerationOptions _absenceListingOptions = new()
+        {
+            AttributesToSkip = 0,
+            IgnoreInaccessible = false,
+        };
 
         /// <summary>
         /// How many leaf-removal passes <see cref="PruneEmptyDirectoriesAsync"/> will make.
@@ -247,10 +256,12 @@ namespace DlnaServer.Host.Indexing
                         // After reconciliation, which may carry a moved file's old row across and delete the
                         // new one, and under the same gate: an unmounted volume must not look like every
                         // subtitle gone. Nothing under a held-back group is unlinked either.
+                        var subtitleFolderListings = new Dictionary<string, HashSet<string>?>(StringComparer.Ordinal);
+
                         bool MayUnlink(string path)
                         {
                             return (!isAnyHeldBack || !IsHeldBack(path, scanOptions.SourceFolders, tallies))
-                                && IsDefinitelyAbsent(path);
+                                && IsDefinitelyAbsent(path, subtitleFolderListings);
                         }
 
                         var (linked, unlinked) = await _subtitles.SyncAutomaticAsync(
@@ -521,6 +532,10 @@ namespace DlnaServer.Host.Indexing
                 // one to hand.
                 var changedPaths = new List<string>();
 
+                // Each folder holding a missing file is listed once for the page, however many of its files
+                // went - a cleanup of a thousand photos used to read the folder a thousand times.
+                var folderListings = new Dictionary<string, HashSet<string>?>(StringComparer.Ordinal);
+
                 foreach (var indexed in page)
                 {
                     var tally = tallies[FindRemovalGroup(indexed.FullPath, sourceFolders)];
@@ -542,7 +557,7 @@ namespace DlnaServer.Host.Indexing
                         // Exists is false both for "not there" and for "could not tell" - it swallows
                         // UnauthorizedAccessException and every IO error. Deleting on "could not tell" is
                         // how an rsync that briefly chmods a folder to 0700 removes every row under it.
-                        if (!IsDefinitelyAbsent(indexed.FullPath))
+                        if (!IsDefinitelyAbsent(indexed.FullPath, folderListings))
                         {
                             LogFileAbsenceUnknown(indexed.FullPath);
 
@@ -564,12 +579,12 @@ namespace DlnaServer.Host.Indexing
                         tally.CascadedRows++;
                     }
 
-                    var stamp = ContentStamp.From(info.Length, info.LastWriteTimeUtc);
-
-                    if (string.Equals(stamp, indexed.ContentStamp, StringComparison.Ordinal))
+                    if (ContentStamp.Matches(indexed.ContentStamp, info.Length, info.LastWriteTimeUtc))
                     {
                         continue;
                     }
+
+                    var stamp = ContentStamp.From(info.Length, info.LastWriteTimeUtc);
 
                     LogFileChanged(indexed.FullPath);
 
@@ -783,11 +798,16 @@ namespace DlnaServer.Host.Indexing
         /// A file is absent only when its own folder can be read and does not hold it. Every other answer
         /// - a permission change, an IO error, a share that went away - is "unknown", and an unknown
         /// answer must never delete a row. Enumerating is what draws the distinction: it throws where
-        /// <see cref="FileInfo.Exists"/> silently answers false. <c>LibraryScanner.TryDescribe</c> already
+        /// <see cref="FileInfo.Exists"/> silently answers false. <c>LibraryScanner.Describe</c> already
         /// refuses to draw that conclusion on the insert side; this is the delete side, where a wrong
         /// answer costs the row rather than one scan.
+        /// <para>
+        /// Each folder is listed once into <paramref name="folderListings"/> and every later question about
+        /// it is answered from that list. Names compare as the platform's own enumeration matched them:
+        /// without case on Windows, exactly elsewhere.
+        /// </para>
         /// </remarks>
-        private static bool IsDefinitelyAbsent(string fullPath)
+        private bool IsDefinitelyAbsent(string fullPath, Dictionary<string, HashSet<string>?> folderListings)
         {
             var directory = Path.GetDirectoryName(fullPath);
 
@@ -796,21 +816,52 @@ namespace DlnaServer.Host.Indexing
                 return false;
             }
 
+            if (!folderListings.TryGetValue(directory, out var names))
+            {
+                names = ListFolderNames(directory);
+                folderListings.Add(directory, names);
+            }
+
+            // Null is a folder that would not answer, which is not the same as the file being gone.
+            return names is not null && !names.Contains(Path.GetFileName(fullPath));
+        }
+
+        /// <summary>
+        /// Every entry name in a folder; empty when the folder itself is gone, null when it would not answer.
+        /// </summary>
+        private HashSet<string>? ListFolderNames(string directory)
+        {
+            var names = new HashSet<string>(
+                OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
             try
             {
-                return !Directory.EnumerateFileSystemEntries(directory, Path.GetFileName(fullPath)).Any();
+                foreach (var name in new FileSystemEnumerable<string>(
+                    directory,
+                    static (ref FileSystemEntry entry) => entry.FileName.ToString(),
+                    _absenceListingOptions))
+                {
+                    _ = names.Add(name);
+                }
+
+                LogFolderListedForAbsence(directory, names.Count);
+
+                return names;
             }
             catch (DirectoryNotFoundException)
             {
                 // A folder that is not there cannot be holding the file, so this IS a definite absence.
                 // It has to be caught ahead of the arm below, which it derives from - and it is the case
                 // a row can reach by being indexed before its folder was excluded, then deleted.
-                return true;
+                LogFolderGoneForAbsence(directory);
+
+                return [];
             }
             catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
             {
-                // The folder is there but would not answer. That is not the same as the file being gone.
-                return false;
+                LogFolderUnreadableForAbsence(directory, exception.Message);
+
+                return null;
             }
         }
 
@@ -1446,58 +1497,53 @@ namespace DlnaServer.Host.Indexing
             CancellationToken cancellationToken)
         {
             var added = 0;
-            var batch = new List<ScannedFile>(BatchSize);
+            var batch = new List<string>(BatchSize);
 
-            foreach (var scanned in _scanner.EnumerateFiles(scanOptions, cancellationToken))
+            // Paths first, described only once the index has said which are new: an indexed file's status
+            // is read by reconciliation anyway, so reading it here as well was a second stat per file on
+            // every pass, for a description that was then thrown away.
+            foreach (var path in _scanner.EnumerateFilePaths(scanOptions, cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                // Never a row of its own. Kept out of the batch too, where a Subs folder - no directory
-                // row, since it holds no media - would log a missing parent for every file in it.
-                if (scanned.IsSubtitle)
-                {
-                    if (!subtitlesByDirectory.TryGetValue(scanned.DirectoryPath, out var names))
-                    {
-                        names = new HashSet<string>(StringComparer.Ordinal);
-                        subtitlesByDirectory.Add(scanned.DirectoryPath, names);
-                    }
-
-                    names.Add(scanned.FileName);
-
-                    continue;
-                }
-
-                batch.Add(scanned);
+                batch.Add(path);
 
                 if (batch.Count >= BatchSize)
                 {
                     added += await FlushFilesAsync(
                         batch,
+                        scanOptions,
                         directoryKeys,
                         firstFillRoots,
                         insertedPaths,
+                        subtitlesByDirectory,
                         cancellationToken);
                 }
             }
 
             added += await FlushFilesAsync(
                 batch,
+                scanOptions,
                 directoryKeys,
                 firstFillRoots,
                 insertedPaths,
+                subtitlesByDirectory,
                 cancellationToken);
 
             return added;
         }
 
         /// <summary>
-        /// Inserts the files in the batch that are not already indexed.
+        /// Describes the paths in the batch that are not already indexed, inserts the media files among them
+        /// and records the subtitle files in <paramref name="subtitlesByDirectory"/>.
         /// </summary>
         private async Task<int> FlushFilesAsync(
-            List<ScannedFile> batch,
+            List<string> batch,
+            LibraryScanRequest scanOptions,
             IReadOnlyDictionary<string, Guid> directoryKeys,
             IReadOnlyList<string> firstFillRoots,
             HashSet<string> insertedPaths,
+            Dictionary<string, HashSet<string>> subtitlesByDirectory,
             CancellationToken cancellationToken)
         {
             if (batch.Count == 0)
@@ -1508,7 +1554,6 @@ namespace DlnaServer.Host.Indexing
             // Distinct as well as normalised source folders: a symlink or a case variation can still
             // surface the same path twice, and a duplicate inside one batch fails the whole insert.
             var paths = batch
-                .Select(static file => file.FullPath)
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
             var known = await _files.GetExistingPathsAsync(paths, cancellationToken);
@@ -1516,11 +1561,36 @@ namespace DlnaServer.Host.Indexing
             var toCreate = new List<MediaFileCreateDto>(batch.Count);
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            var described = 0;
 
-            foreach (var scanned in batch)
+            foreach (var path in batch)
             {
-                if (known.Contains(scanned.FullPath) || !seen.Add(scanned.FullPath))
+                if (known.Contains(path) || !seen.Add(path))
                 {
+                    continue;
+                }
+
+                var scanned = _scanner.Describe(path, scanOptions);
+                described++;
+
+                if (scanned is null)
+                {
+                    continue;
+                }
+
+                // Never a row of its own, and never in the index, so always described. Kept out of the
+                // rows too, where a Subs folder - no directory row, since it holds no media - would log a
+                // missing parent for every file in it.
+                if (scanned.IsSubtitle)
+                {
+                    if (!subtitlesByDirectory.TryGetValue(scanned.DirectoryPath, out var names))
+                    {
+                        names = new HashSet<string>(StringComparer.Ordinal);
+                        subtitlesByDirectory.Add(scanned.DirectoryPath, names);
+                    }
+
+                    names.Add(scanned.FileName);
+
                     continue;
                 }
 
@@ -1555,6 +1625,8 @@ namespace DlnaServer.Host.Indexing
 
                 _ = insertedPaths.Add(scanned.FullPath);
             }
+
+            LogScanBatchDescribed(batch.Count, known.Count, described);
 
             batch.Clear();
 

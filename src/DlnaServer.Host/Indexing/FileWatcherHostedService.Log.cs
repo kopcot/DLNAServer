@@ -105,5 +105,24 @@ namespace DlnaServer.Host.Indexing
                 + "removed: {IsSourceFolderSetChanged}, an exclusion removed: {IsExclusionRemoved}); folded into that "
                 + "scan, which now runs {QuietSeconds} s after this change")]
         private partial void LogConfigurationPassCoalesced(bool isSourceFolderSetChanged, bool isExclusionRemoved, int quietSeconds);
+
+        /// <remarks>
+        /// Debug: once per changed configuration, the ticks in between reuse what this read.
+        /// </remarks>
+        [LoggerMessage(
+            EventId = 14,
+            Level = LogLevel.Debug,
+            Message = "Read the folders to watch from changed configuration: {SourceFolderCount} source folder(s), "
+                + "{ExcludeFolderCount} exclusion(s)")]
+        private partial void LogWatchTargetsRead(int sourceFolderCount, int excludeFolderCount);
+
+        /// <remarks>
+        /// Debug: only after a burst of changes larger than everyday use, such as a bulk import.
+        /// </remarks>
+        [LoggerMessage(
+            EventId = 15,
+            Level = LogLevel.Debug,
+            Message = "Every pending change has settled; gave back the pending set's room for {Capacity} path(s)")]
+        private partial void LogPendingTrimmed(int capacity);
     }
 }

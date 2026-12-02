@@ -10,6 +10,8 @@ namespace DlnaServer.UnitTests.Media
     [TestFixture]
     internal sealed class LibraryScannerTest
     {
+        private const int ExcludedFolderSkippedEventId = 3;
+
         private string _root = null!;
         private LibraryScanner _scanner = null!;
 
@@ -363,6 +365,87 @@ namespace DlnaServer.UnitTests.Media
                 + "displace them");
         }
 
+        /// <summary>
+        /// The path half of the two-phase scan reads nothing about a file, which an empty file proves: it
+        /// is a candidate by name, and only <see cref="LibraryScanner.Describe"/> - which stat()s it - drops it.
+        /// </summary>
+        [Test]
+        public void EnumerateFilePaths_YieldsCandidatesByName_WithoutReadingThem()
+        {
+            // Arrange
+            var empty = CreateFile("empty.mkv", sizeInBytes: 0);
+            var subtitle = CreateFile("film.srt", sizeInBytes: 10);
+            _ = CreateFile("notes.txt", sizeInBytes: 10);
+
+            // Act
+            var paths = _scanner.EnumerateFilePaths(CreateOptions(), CancellationToken.None).ToArray();
+            var described = _scanner.EnumerateFiles(CreateOptions(), CancellationToken.None).ToArray();
+
+            // Assert
+            paths.Should().BeEquivalentTo([empty, subtitle],
+                "because media and subtitle sidecars are candidates by their extension alone");
+            described.Select(static file => file.FullPath).Should().Equal([subtitle],
+                "because describing reads the file, and an empty media file is not indexed");
+        }
+
+        /// <summary>
+        /// An excluded folder is not entered at all, rather than walked with every file in it filtered.
+        /// </summary>
+        [Test]
+        public void EnumerateFilePaths_NeverEntersAnExcludedFolder()
+        {
+            // Arrange
+            _ = CreateFile(Path.Combine("films", ".@__thumb", "film.mkv.jpg"), sizeInBytes: 10);
+            _ = CreateFile(Path.Combine("@Recycle", "old", "gone.mkv"), sizeInBytes: 10);
+            var film = CreateFile(Path.Combine("films", "film.mkv"), sizeInBytes: 10);
+            var logger = new EventIdLogger<LibraryScanner>();
+            var scanner = new LibraryScanner(logger);
+
+            // Act
+            var paths = scanner.EnumerateFilePaths(CreateOptions(), CancellationToken.None).ToArray();
+
+            // Assert
+            paths.Should().Equal([film], "because nothing under an excluded folder is media to the library");
+            logger.EventIds.Count(static id => id == ExcludedFolderSkippedEventId).Should().Be(2,
+                "because each excluded folder is refused at its own entry, so the walk never reads inside it");
+        }
+
+        [Test]
+        public void EnumerateFilePaths_ForAnEntryNamingAFile_LeavesThatFileOut()
+        {
+            // Arrange
+            _ = CreateFile(Path.Combine("films", "secret.mkv"), sizeInBytes: 10);
+            var film = CreateFile(Path.Combine("films", "film.mkv"), sizeInBytes: 10);
+            var options = CreateOptions() with { ExcludedFolderNames = ["secret.mkv"] };
+
+            // Act
+            var paths = _scanner.EnumerateFilePaths(options, CancellationToken.None).ToArray();
+
+            // Assert
+            paths.Should().Equal([film],
+                "because the per-file test still runs, so pruning folders did not stop an entry naming a file");
+        }
+
+        /// <summary>
+        /// The indexer looks a walked path up among the indexed ones and inserts the described one, so the two
+        /// spellings must agree or a batch would insert a path the index already holds.
+        /// </summary>
+        [Test]
+        public void EnumerateFilePaths_ForARootWithATrailingSeparator_SpellsEachPathAsDescribeDoes()
+        {
+            // Arrange
+            CreateFile(Path.Combine("Films", "movie.mkv"), sizeInBytes: 16);
+            var options = CreateOptions() with { SourceFolders = [_root + Path.DirectorySeparatorChar] };
+
+            // Act
+            var paths = _scanner.EnumerateFilePaths(options, CancellationToken.None).ToArray();
+
+            // Assert
+            paths.Should().HaveCount(1, "because the root holds one media file");
+            _scanner.Describe(paths[0], options)!.FullPath.Should().Be(paths[0],
+                "because the walked path is the key the index is searched by, and the described one is inserted");
+        }
+
         private LibraryScanRequest CreateOptions()
         {
             return new LibraryScanRequest
@@ -378,11 +461,13 @@ namespace DlnaServer.UnitTests.Media
             };
         }
 
-        private void CreateFile(string relativePath, int sizeInBytes)
+        private string CreateFile(string relativePath, int sizeInBytes)
         {
             var fullPath = Path.Combine(_root, relativePath);
             _ = Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
             File.WriteAllBytes(fullPath, new byte[sizeInBytes]);
+
+            return fullPath;
         }
     }
 }

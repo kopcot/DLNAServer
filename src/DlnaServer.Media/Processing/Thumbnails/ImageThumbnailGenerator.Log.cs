@@ -65,5 +65,24 @@ namespace DlnaServer.Media.Processing.Thumbnails
             Message = "'{SourcePath}' declares {Width}x{Height}, over the {MaxPixels}-pixel decode limit; "
                 + "no thumbnail is made because decoding it would exhaust memory")]
         private partial void LogSourceTooLarge(string sourcePath, int width, int height, long maxPixels);
+
+        [LoggerMessage(
+            EventId = 11,
+            Level = LogLevel.Debug,
+            Message = "'{SourcePath}' declares {Width}x{Height}, over the decode limit, but decodes a row at a time; "
+                + "decoded at {DecodeWidth}x{DecodeHeight} instead")]
+        private partial void LogScaledDecodeAdmitted(
+            string sourcePath,
+            int width,
+            int height,
+            int decodeWidth,
+            int decodeHeight);
+
+        [LoggerMessage(
+            EventId = 12,
+            Level = LogLevel.Warning,
+            Message = "'{SourcePath}' declares {Width}x{Height}, over the {MaxPixels}-pixel ceiling for any image; "
+                + "no thumbnail is made, however it is laid out")]
+        private partial void LogSourceOverCeiling(string sourcePath, int width, int height, long maxPixels);
     }
 }
