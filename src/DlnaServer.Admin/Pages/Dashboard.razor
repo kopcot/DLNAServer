@@ -14,7 +14,9 @@
 @inject LibraryCountsCache CountsCache
 @inject ILibraryChangeSignal Changes
 @inject ITemporaryFolderVisibility Visibility
+@inject ITechnicalTooltips Tooltips
 @inject TimeProvider Time
+@inject ILogger<Dashboard> Logger
 
 <PageHeader Title="Dashboard">
     What the server is holding, and how much of this machine it is using.
@@ -45,8 +47,8 @@
 
 <Panel Heading="Server">
     <StatGrid>
-        <StatTile Label="Running for" Source="Process start time (elapsed)">@Fmt.Elapsed(_uptime)</StatTile>
-        <StatTile Label="Started" Source="Process start time (UTC)">@Fmt.Day(_startedUtc) @Fmt.Clock(_startedUtc)</StatTile>
+        <StatTile Label="Running for" Source="Process start time (elapsed)">@_uptimeText</StatTile>
+        <StatTile Label="Started" Source="Process start time (UTC)">@Fmt.Day(_processStartedUtc) @Fmt.Clock(_processStartedUtc)</StatTile>
     </StatGrid>
     <p class="muted">
         Counted from when the server last started. Restarting it, changing a setting marked as needing a
@@ -57,9 +59,9 @@
 
 <Panel Heading="Memory">
     <StatGrid>
-        <StatTile Label="Total in use" Source="Working Set (MB)" IsOverTarget="_workingSetBytes > WorkingSetTargetBytes">@Fmt.Megabytes(_workingSetBytes)</StatTile>
-        <StatTile Label="Used by the server itself" Source="GC Total Memory (MB)">@Fmt.Megabytes(_managedBytes)</StatTile>
-        <StatTile Label="Used by large items" Source="GC Large Object Heap (MB)">@Fmt.Megabytes(_lohBytes)</StatTile>
+        <StatTile Label="Total in use" Source="Working Set (MB)" IsOverTarget="_isOverTarget">@_workingSetText</StatTile>
+        <StatTile Label="Used by the server itself" Source="GC Total Memory (MB)">@_managedText</StatTile>
+        <StatTile Label="Used by large items" Source="GC Large Object Heap (MB)">@_lohText</StatTile>
         <StatTile Label="Memory tidy-ups so far" Source="GC Collections Gen0/Gen1/Gen2">@_gen0 / @_gen1 / @_gen2</StatTile>
     </StatGrid>
     <p class="muted">
@@ -122,19 +124,28 @@
     private static readonly LibraryCountsDto _noCountsYet =
         new() { Total = 0, Video = 0, Audio = 0, Image = 0, Other = 0, Subtitles = 0 };
 
+    // Read once: the process does not restart under a running page, and an in-process restart keeps the
+    // process - and with it this start time - as it always has.
+    private static readonly DateTime _processStartedUtc = ReadProcessStartedUtc();
+
+    private readonly HiddenFolderKey _hiddenKey = new();
+
     private PeriodicTimer? _timer;
     private ServedFileCacheReport _report = null!;
     private LibraryCountsDto _counts = _noCountsYet;
     private DateTimeOffset? _blocked;
     private int _directoryCount;
-    private long _workingSetBytes;
-    private long _managedBytes;
-    private long _lohBytes;
+    private bool _isOverTarget;
+    private string _workingSetText = string.Empty;
+    private string _managedText = string.Empty;
+    private string _lohText = string.Empty;
+    private string _uptimeText = string.Empty;
     private int _gen0;
     private int _gen1;
     private int _gen2;
-    private TimeSpan _uptime;
-    private DateTime _startedUtc;
+
+    // What the page last drew, so a tick that changed nothing on screen sends no render batch.
+    private Figures _rendered;
 
     protected override async Task OnInitializedAsync()
     {
@@ -142,6 +153,7 @@
 
         await RefreshCountsAsync();
 
+        _rendered = CurrentFigures();
         _timer = new PeriodicTimer(_refreshInterval);
 
         // Deliberately not awaited: OnInitializedAsync has to return for the page to render at all. The
@@ -171,6 +183,16 @@
                         + "They will catch up on their own.";
                 }
 
+                var figures = CurrentFigures();
+
+                if (figures == _rendered)
+                {
+                    LogRenderSkipped(Logger);
+
+                    continue;
+                }
+
+                _rendered = figures;
                 await InvokeAsync(StateHasChanged);
             }
         }
@@ -193,7 +215,7 @@
     private async Task RefreshCountsAsync()
     {
         var generation = Changes.Generation;
-        var hiddenFolders = string.Join('\n', Visibility.HiddenFromListings);
+        var hiddenFolders = _hiddenKey.For(Visibility.HiddenFromListings);
         var now = Time.GetUtcNow();
 
         if (CountsCache.Find(generation, hiddenFolders, now) is { } cached)
@@ -204,13 +226,28 @@
             return;
         }
 
+        // Through the cache's single flight: a second Dashboard missing at the same moment waits for this
+        // count and takes it, rather than reading every row of Files a second time.
         await RunGatedAsync(async cancellationToken =>
         {
-            _counts = await Files.CountByKindAsync(cancellationToken);
-            _directoryCount = await Directories.CountAsync(cancellationToken);
+            var snapshot = await CountsCache.GetOrCountAsync(
+                generation,
+                hiddenFolders,
+                now,
+                CountAsync,
+                cancellationToken);
 
-            CountsCache.Store(new LibraryCountsCache.Snapshot(generation, hiddenFolders, now, _counts, _directoryCount));
+            _counts = snapshot.Counts;
+            _directoryCount = snapshot.DirectoryCount;
         });
+    }
+
+    private async Task<(LibraryCountsDto Counts, int DirectoryCount)> CountAsync(CancellationToken cancellationToken)
+    {
+        var counts = await Files.CountByKindAsync(cancellationToken);
+        var directoryCount = await Directories.CountAsync(cancellationToken);
+
+        return (counts, directoryCount);
     }
 
     /// <remarks>
@@ -224,22 +261,52 @@
 
         using var process = System.Diagnostics.Process.GetCurrentProcess();
         var gc = GC.GetGCMemoryInfo();
+        var workingSetBytes = process.WorkingSet64;
 
-        // Process.StartTime is local, and subtracting it from a UTC now would report the timezone offset
-        // as uptime - which on this machine would read as a server that started two hours in the future.
-        _startedUtc = process.StartTime.ToUniversalTime();
-        _uptime = DateTime.UtcNow - _startedUtc;
-
-        _workingSetBytes = process.WorkingSet64;
-        _managedBytes = GC.GetTotalMemory(forceFullCollection: false);
+        // Formatted here rather than in the markup, so the comparison that decides whether to render at all
+        // looks at the text the page shows rather than at raw byte counts - see CurrentFigures.
+        _uptimeText = Fmt.Elapsed(DateTime.UtcNow - _processStartedUtc);
+        _workingSetText = Fmt.Megabytes(workingSetBytes);
+        _isOverTarget = workingSetBytes > WorkingSetTargetBytes;
+        _managedText = Fmt.Megabytes(GC.GetTotalMemory(forceFullCollection: false));
         _gen0 = GC.CollectionCount(0);
         _gen1 = GC.CollectionCount(1);
         _gen2 = GC.CollectionCount(2);
 
         // Index 3 is the large object heap, in the fixed order the runtime reports generations.
-        _lohBytes = gc.GenerationInfo.Length > 3
+        _lohText = Fmt.Megabytes(gc.GenerationInfo.Length > 3
             ? gc.GenerationInfo[3].SizeAfterBytes
-            : 0;
+            : 0);
+    }
+
+    private static DateTime ReadProcessStartedUtc()
+    {
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+
+        // Process.StartTime is local, and subtracting it from a UTC now would report the timezone offset
+        // as uptime - which on this machine would read as a server that started two hours in the future.
+        return process.StartTime.ToUniversalTime();
+    }
+
+    // The working set, the managed heap and the collection counts are left out: they move on most ticks, and
+    // comparing them made nearly every tick draw. They are drawn with whatever else changes, and the uptime
+    // changes every minute, so they are never more than a minute old.
+    private Figures CurrentFigures()
+    {
+        return new Figures(
+            _uptimeText,
+            _isOverTarget,
+            _lohText,
+            Fmt.Megabytes(_report.BytesHeld),
+            Fmt.Megabytes(_report.BudgetInBytes),
+            _report.EntryCount,
+            HitRate(),
+            _blocked,
+            Capabilities.IsVideoProcessingAvailable,
+            _counts,
+            _directoryCount,
+            Message,
+            Tooltips.IsEnabled);
     }
 
     /// <remarks>
@@ -279,4 +346,27 @@
             ? "nothing served yet"
             : string.Create(CultureInfo.InvariantCulture, $"{withoutDisc * 100.0 / total:0}%");
     }
+
+    /// <summary>
+    /// What the page draws that decides whether a tick draws at all, compared by value - see
+    /// <see cref="CurrentFigures"/> for what is left out.
+    /// </summary>
+    /// <remarks>
+    /// The tooltip switch is here because every tile's provenance is drawn only while it is on, and the
+    /// period it opens ends on a clock without anything else on the page moving.
+    /// </remarks>
+    private readonly record struct Figures(
+        string Uptime,
+        bool IsOverTarget,
+        string LargeObjects,
+        string CacheHeld,
+        string CacheLimit,
+        int CacheEntries,
+        string HitRate,
+        DateTimeOffset? Blocked,
+        bool? IsVideoProcessingAvailable,
+        LibraryCountsDto Counts,
+        int DirectoryCount,
+        string? Message,
+        bool Tooltips);
 }

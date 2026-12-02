@@ -13,9 +13,11 @@
     @* Static by default, interactive per page. Making the whole router interactive opened a
        SignalR circuit for every page - and a circuit owns a DI scope holding a DlnaDbContext and
        therefore a pooled SQLite connection with its own page cache. The Dashboard is the landing page
-       and the one most likely left open in a tab, and it has no buttons at all: it now costs a render
-       and nothing else. Every page that does have controls opts in with @@rendermode InteractiveServer,
-       and a page that forgets to loses its buttons visibly rather than silently. *@
+       and the one most likely left open in a tab, and it is interactive all the same, because its
+       figures refresh themselves: it holds a circuit, a pooled context and a five-second refresh loop, a cost
+       taken deliberately (docs/history.md 6q). Every page that has controls or live figures opts in with
+       @@rendermode InteractiveServer, and a page that forgets to loses its buttons visibly rather than
+       silently. *@
     <Routes />
     @* Blazor's reconnect banner, supplied here so it wears the admin colours: with an element of this id on the
        page, blazor.web.js only switches its components-reconnect-* classes and admin.css does the rest. *@

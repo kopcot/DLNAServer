@@ -5,6 +5,7 @@
 @inherits AdminPageBase
 @inject IMediaFileRepository Files
 @inject ILogger<SearchFiles> Logger
+@inject PersistentComponentState ApplicationState
 
 <PageHeader Title="Search files">
     Every filter is optional and they combine. Names ignore capitals.
@@ -16,7 +17,9 @@
     <Filters>
         <div class="searchform">
             <FormField Label="Name contains" For="name">
-                <input id="name" type="text" @bind="_criteria.Name" @bind:event="oninput"
+                @* Bound on change - Enter, or leaving the box - not on every keystroke: per keystroke it was two
+                   circuit events, each redrawing the results. Enter commits the text before keyup runs the search. *@
+                <input id="name" type="text" @bind="_criteria.Name"
                        @onkeyup="OnKeyUp" placeholder="part of the file name" />
             </FormField>
 
@@ -32,9 +35,9 @@
             <FormField Label="Exact file type" For="mime">
                 <select id="mime" @bind="_criteria.Mime">
                     <option value="">any</option>
-                    @foreach (var info in DlnaMimeCatalog.Servable)
+                    @foreach (var (value, label) in MimeOptions.Servable)
                     {
-                        <option value="@info.Mime">@info.Mime.ToMimeString()</option>
+                        <option value="@value">@label</option>
                     }
                 </select>
             </FormField>
@@ -196,13 +199,55 @@
     private bool _searched;
     private bool _running;
 
-    private SearchPanel _panel = null!;
+    // The key the prerendered page hands its languages to the circuit under.
+    private const string LanguagesStateKey = "searchfiles-languages";
 
+    private SearchPanel _panel = null!;
+    private PersistingComponentStateSubscription _persisting;
+
+    // The summary and a copy of the filters it was built from - see SummaryText.
+    private Criteria? _summaryCriteria;
+    private string? _summary;
+
+    /// <remarks>
+    /// The languages are read once per visit, not twice: the prerendered page hands what it read to the
+    /// circuit, which used to read them again - the two halves of ~60 ms a visit. A load that does not start
+    /// a circuit from a prerender - an enhanced navigation into an already running one - finds nothing
+    /// handed over and reads them itself, as before.
+    /// </remarks>
     protected override async Task OnInitializedAsync()
     {
+        _persisting = ApplicationState.RegisterOnPersisting(PersistLanguages);
+
+        if (ApplicationState.TryTakeFromJson<MediaLanguagesDto>(LanguagesStateKey, out var restored)
+            && restored is not null)
+        {
+            _languages = restored;
+            LogLanguagesRestored(Logger, restored.Audio.Count, restored.Subtitle.Count);
+
+            return;
+        }
+
         // The page renders with empty dropdowns if this is cancelled, which is what it does on a library
         // with no extracted metadata anyway.
         await RunGatedAsync(async token => _languages = await Files.GetLanguagesAsync(token));
+    }
+
+    private Task PersistLanguages()
+    {
+        ApplicationState.PersistAsJson(LanguagesStateKey, _languages);
+
+        return Task.CompletedTask;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _persisting.Dispose();
+        }
+
+        base.Dispose(disposing);
     }
 
     /// <remarks>
@@ -217,8 +262,23 @@
     /// <remarks>
     /// Named while the panel is shut, so what is being filtered on is not a mystery until it is reopened.
     /// Counted rather than listed past a couple: nine filters would not fit on the heading's line.
+    /// <para>
+    /// Built again only when a filter changed. The page renders on every keyup in the name box, and each
+    /// render used to build a list and a string per filter for a heading that had not changed.
+    /// </para>
     /// </remarks>
     private string SummaryText()
+    {
+        if (_summary is null || !_criteria.Equals(_summaryCriteria))
+        {
+            _summaryCriteria = _criteria with { };
+            _summary = BuildSummaryText();
+        }
+
+        return _summary;
+    }
+
+    private string BuildSummaryText()
     {
         List<string> set = [];
 
@@ -432,8 +492,13 @@
     /// Separate from <see cref="MediaFileSearchRequest"/> because that contract is immutable and carries
     /// bytes and exact times, while a form needs mutable properties, megabytes and dates. Converting once
     /// on search keeps the units in one place instead of at every input.
+    /// <para>
+    /// A record so the filter summary can be memoised against a copy: every filter is compared, so one added
+    /// here cannot be left out of the memo. The language arrays compare by reference, which is enough - a
+    /// multiple <c>select</c> binds a new array on every change.
+    /// </para>
     /// </remarks>
-    private sealed class Criteria
+    private sealed record Criteria
     {
         private const long BytesPerMegabyte = 1024L * 1024L;
 

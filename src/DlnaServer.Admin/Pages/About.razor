@@ -8,6 +8,7 @@
 @using System.Reflection
 @using System.Runtime.InteropServices
 @inject IOptionsMonitor<DlnaOptions> Options
+@inject ILogger<About> Logger
 
 <PageHeader Title="About">
     Which build this is, and what it is telling your network.
@@ -94,15 +95,40 @@
 </Panel>
 
 @code {
+    // The table as last built, and how many assemblies were loaded then - see LoadedAssemblies.
+    private static AssemblyTable? _table;
+
     private ServerOptions _server = null!;
-    private List<LoadedAssembly> _assemblies = [];
+    private IReadOnlyList<LoadedAssembly> _assemblies = [];
 
     protected override void OnInitialized()
     {
         // Read once for the page rather than per row: a static render has no later state to keep in step,
         // and six rows must all describe the same configuration.
         _server = Options.CurrentValue.Server;
-        _assemblies = ReadAssemblies();
+        _assemblies = LoadedAssemblies();
+    }
+
+    /// <remarks>
+    /// Built again only when the number of loaded assemblies changed. Assemblies are only ever added to a
+    /// process, never unloaded here, so an unchanged count is an unchanged list - and every visit used to
+    /// read the attributes of a hundred-odd assemblies and sort them for the same table.
+    /// </remarks>
+    private IReadOnlyList<LoadedAssembly> LoadedAssemblies()
+    {
+        var loaded = AppDomain.CurrentDomain.GetAssemblies();
+        var table = Volatile.Read(ref _table);
+
+        if (table is not null && table.LoadedCount == loaded.Length)
+        {
+            return table.Rows;
+        }
+
+        table = new AssemblyTable(loaded.Length, ReadAssemblies(loaded));
+        Volatile.Write(ref _table, table);
+        LogAssembliesRead(Logger, loaded.Length, table.Rows.Count);
+
+        return table.Rows;
     }
 
     /// <remarks>
@@ -110,9 +136,8 @@
     /// the operator deployed - they are generated at run time, by the regular-expression compiler among
     /// others.
     /// </remarks>
-    private static List<LoadedAssembly> ReadAssemblies()
+    private static List<LoadedAssembly> ReadAssemblies(Assembly[] loaded)
     {
-        var loaded = AppDomain.CurrentDomain.GetAssemblies();
         var rows = new List<LoadedAssembly>(loaded.Length);
 
         foreach (var assembly in loaded)
@@ -137,6 +162,8 @@
     }
 
     private sealed record LoadedAssembly(string Name, string Version, string InformationalVersion);
+
+    private sealed record AssemblyTable(int LoadedCount, IReadOnlyList<LoadedAssembly> Rows);
 
     /// <remarks>
     /// The informational version, which is what carries a suffix such as a build or commit when one is

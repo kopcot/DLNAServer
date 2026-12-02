@@ -177,6 +177,89 @@ namespace DlnaServer.IntegrationTests
                 "because a finished scan may have added or removed files, and the Dashboard must recount");
         }
 
+        [Test]
+        public async Task IndexAsync_WhenItChangesNothing_LeavesTheLibraryUnmarked()
+        {
+            // Arrange
+            _ = CreateFile(Path.Combine("movies", "film.mkv"), sizeInBytes: 100);
+            _ = await IndexAsync();
+            var changes = _provider.GetRequiredService<ILibraryChangeSignal>();
+            var before = changes.Generation;
+
+            // Act
+            var result = await IndexAsync();
+
+            // Assert
+            result.FilesAdded.Should().Be(0, "because the second pass finds the file already indexed");
+            changes.Generation.Should().Be(before,
+                "because a pass that changed nothing used to cost every open Dashboard a recount of the library");
+        }
+
+        [Test]
+        public async Task IndexAsync_WhenItOnlyLinksASubtitle_MarksTheLibrary()
+        {
+            // Arrange
+            _ = CreateFile(Path.Combine("movies", "film.mkv"), sizeInBytes: 100);
+            _ = await IndexAsync();
+            CreateFile(Path.Combine("movies", "film.en.srt"), sizeInBytes: 10);
+            var changes = _provider.GetRequiredService<ILibraryChangeSignal>();
+            var before = changes.Generation;
+
+            // Act
+            var result = await IndexAsync();
+
+            // Assert
+            (result.FilesAdded + result.FilesUpdated + result.FilesRemoved + result.DirectoriesRemoved).Should().Be(0,
+                "because a subtitle is not a library file, so the pass reports no changed file");
+            result.SubtitlesLinked.Should().Be(1, "because the new file is named like the film beside it");
+            changes.Generation.Should().BeGreaterThan(before,
+                "because the Dashboard counts linked subtitles, so a new link has to move the generation");
+        }
+
+        [Test]
+        public async Task IndexAsync_WhenItOnlyAddsAFolder_MarksTheLibrary()
+        {
+            // Arrange
+            _ = CreateFile(Path.Combine("movies", "film.mkv"), sizeInBytes: 100);
+            var childOnly = CreateOptions();
+            childOnly.Library.SourceFolders = [Path.Combine(_mediaRoot, "movies")];
+            _ = await IndexAsync(childOnly);
+            var changes = _provider.GetRequiredService<ILibraryChangeSignal>();
+            var before = changes.Generation;
+
+            // Act
+            var result = await IndexAsync();
+
+            // Assert
+            result.DirectoriesAdded.Should().Be(1,
+                "because configuring the parent of an indexed source folder inserts the parent's row");
+            (result.FilesAdded + result.FilesUpdated + result.FilesRemoved + result.DirectoriesRemoved).Should().Be(0,
+                "because the parent holds nothing new, so no file or removal is reported");
+            changes.Generation.Should().BeGreaterThan(before,
+                "because the Dashboard counts folders, and a day-long counts cache would otherwise show one too few");
+        }
+
+        [Test]
+        public async Task IndexAsync_WhenCancelled_StillMarksTheLibrary()
+        {
+            // Arrange
+            _ = CreateFile(Path.Combine("movies", "film.mkv"), sizeInBytes: 100);
+            var changes = _provider.GetRequiredService<ILibraryChangeSignal>();
+            var before = changes.Generation;
+            using var cancelled = new CancellationTokenSource();
+            await cancelled.CancelAsync();
+            using var scope = _provider.CreateScope();
+            var indexer = scope.ServiceProvider.GetRequiredService<ILibraryIndexer>();
+
+            // Act
+            var act = async () => await indexer.IndexAsync(cancelled.Token);
+
+            // Assert
+            await act.Should().ThrowAsync<OperationCanceledException>("because the pass was cancelled before it began");
+            changes.Generation.Should().BeGreaterThan(before,
+                "because a pass that stopped part-way may have written rows before it did");
+        }
+
         /// <summary>
         /// A profile left unset in config.json binds as "", and that must still mean the type's default.
         /// </summary>

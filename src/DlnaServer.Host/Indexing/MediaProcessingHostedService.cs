@@ -6,6 +6,7 @@ using System.Collections.Concurrent;
 using DlnaServer.Core.Configuration;
 using DlnaServer.Core.Delivery;
 using DlnaServer.Core.Contracts;
+using DlnaServer.Core.Contracts.Processing;
 using DlnaServer.Core.Dlna;
 using DlnaServer.Core.Hosting;
 using DlnaServer.Host.Delivery.Caching;
@@ -60,9 +61,9 @@ namespace DlnaServer.Host.Indexing
         /// </summary>
         /// <remarks>
         /// <c>internal</c> so a test can tie it to the cap in <c>IX_Files_PendingProcessing</c>'s filter,
-        /// which must change with it - ADR 0051.
+        /// which must change with it - ADR 0051. Defined in Core, where the admin pages read the same rule.
         /// </remarks>
-        internal const int MaxFailureCount = 3;
+        internal const int MaxFailureCount = MediaProcessingProgress.MaxFailureCount;
 
         private static readonly TimeSpan _firstRetryDelay = TimeSpan.FromMinutes(5);
         private static readonly TimeSpan _laterRetryDelay = TimeSpan.FromMinutes(30);
@@ -390,13 +391,8 @@ namespace DlnaServer.Host.Indexing
             // The failure cap too, per half, for the same reason: a half that MaxFailureCount has retired was
             // re-attempted whenever the other half brought the file back into a claim.
             var isThumbnailRetired = file.ThumbnailFailureCount >= MaxFailureCount;
-            var metadataNeeded = !file.IsMetadataSuppressed
-                && file.MetadataStamp != file.ContentStamp
-                && file.MetadataFailureCount < MaxFailureCount;
-            var thumbnailNeeded = !file.IsThumbnailSuppressed
-                && file.ThumbnailStamp != file.ContentStamp
-                && !isThumbnailRetired
-                && IsThumbnailWanted(file, options);
+            var metadataNeeded = MediaProcessingProgress.IsMetadataAwaited(file);
+            var thumbnailNeeded = MediaProcessingProgress.IsThumbnailAwaited(file) && IsThumbnailWanted(file, options);
 
             var metadataFailed = false;
             var thumbnailFailed = false;

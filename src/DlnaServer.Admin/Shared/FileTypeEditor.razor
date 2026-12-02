@@ -28,9 +28,9 @@
                 @* Servable, not All: the catalogue also holds subtitle types, which would collapse the
                    item to a bare object.item, and types the server advertises no extension for, which a
                    renderer filtering on SourceProtocolInfo then drops. *@
-                @foreach (var info in DlnaMimeCatalog.Servable)
+                @foreach (var (value, label) in MimeOptions.Servable)
                 {
-                    <option value="@info.Mime">@info.Mime.ToMimeString()</option>
+                    <option value="@value">@label</option>
                 }
             </select>
         </ChildContent>

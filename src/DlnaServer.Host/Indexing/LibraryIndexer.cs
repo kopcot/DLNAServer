@@ -104,21 +104,45 @@ namespace DlnaServer.Host.Indexing
         /// static: the admin UI's <i>Rebuild index</i> deletes every row and runs <c>VACUUM</c>, which was
         /// able to run straight into a scan already in flight.
         /// <para>
-        /// Every pass marks <see cref="ILibraryChangeSignal"/>, whatever it found and however it ended: a
-        /// pass that changed nothing costs a reader one recount, and one that failed half-way may still
-        /// have inserted or removed rows before it did.
+        /// A pass marks <see cref="ILibraryChangeSignal"/> when it added, updated or removed a file or a folder
+        /// or linked or unlinked a subtitle, and whenever it failed or was cancelled, since it may have written
+        /// rows before it stopped. A pass that completed and changed nothing does not: every open Dashboard
+        /// recounted the whole library for it. This is the only place a pass marks the signal.
         /// </para>
         /// </remarks>
         public async Task<LibraryIndexResult> IndexAsync(CancellationToken cancellationToken = default)
         {
+            LibraryIndexResult? result = null;
+
             try
             {
-                return await _indexLock.RunAsync(IndexUnderGateAsync, cancellationToken);
+                result = await _indexLock.RunAsync(IndexUnderGateAsync, cancellationToken);
+
+                return result;
             }
             finally
             {
-                _changes.MarkChanged();
+                if (result is null || HasChangedTheLibrary(result))
+                {
+                    _changes.MarkChanged();
+                }
+                else
+                {
+                    LogUnchangedPassNotMarked();
+                }
             }
+        }
+
+        // Everything the Dashboard counts: files by kind, folders, and linked subtitles.
+        private static bool HasChangedTheLibrary(LibraryIndexResult result)
+        {
+            return result.FilesAdded > 0
+                || result.FilesUpdated > 0
+                || result.FilesRemoved > 0
+                || result.DirectoriesAdded > 0
+                || result.DirectoriesRemoved > 0
+                || result.SubtitlesLinked > 0
+                || result.SubtitlesUnlinked > 0;
         }
 
         /// <remarks>
@@ -152,7 +176,10 @@ namespace DlnaServer.Host.Indexing
                 // from the filesystem - see ResolveFirstFillRootsAsync.
                 var firstFillRoots = await ResolveFirstFillRootsAsync(scanOptions, cancellationToken);
 
-                var directoryKeys = await IndexDirectoriesAsync(scanOptions, firstFillRoots, cancellationToken);
+                var (directoryKeys, addedDirectories) = await IndexDirectoriesAsync(
+                    scanOptions,
+                    firstFillRoots,
+                    cancellationToken);
 
                 // What this pass inserts, so reconciliation can recognise a move. See IndexFilesAsync.
                 var insertedPaths = new HashSet<string>(StringComparer.Ordinal);
@@ -171,6 +198,8 @@ namespace DlnaServer.Host.Indexing
                 var updatedFiles = 0;
                 var removedFiles = 0;
                 var removedDirectories = 0;
+                var linkedSubtitles = 0;
+                var unlinkedSubtitles = 0;
                 var unusable = FindUnusableSourceFolders(scanOptions.SourceFolders);
 
                 // What the two reconcile walks saw, for the end-of-pass totals, and why they cannot be trusted
@@ -264,16 +293,16 @@ namespace DlnaServer.Host.Indexing
                                 && IsDefinitelyAbsent(path, subtitleFolderListings);
                         }
 
-                        var (linked, unlinked) = await _subtitles.SyncAutomaticAsync(
+                        (linkedSubtitles, unlinkedSubtitles) = await _subtitles.SyncAutomaticAsync(
                             subtitlesByDirectory,
                             scanOptions.ExcludedFolderNames,
                             scanOptions.SubtitleTypes,
                             MayUnlink,
                             cancellationToken);
 
-                        if (linked + unlinked > 0)
+                        if (linkedSubtitles + unlinkedSubtitles > 0)
                         {
-                            LogSubtitlesLinked(linked, unlinked);
+                            LogSubtitlesLinked(linkedSubtitles, unlinkedSubtitles);
                         }
                     }
 
@@ -299,6 +328,7 @@ namespace DlnaServer.Host.Indexing
                     addedFiles,
                     updatedFiles,
                     removedFiles,
+                    addedDirectories,
                     removedDirectories,
                     totalFiles,
                     totalDirectories);
@@ -307,7 +337,10 @@ namespace DlnaServer.Host.Indexing
                     addedFiles,
                     updatedFiles,
                     removedFiles,
+                    addedDirectories,
                     removedDirectories,
+                    linkedSubtitles,
+                    unlinkedSubtitles,
                     totalFiles,
                     totalDirectories);
             }
@@ -1322,7 +1355,8 @@ namespace DlnaServer.Host.Indexing
         /// over containers degenerated into insertion order.
         /// </para>
         /// </remarks>
-        private async Task<Dictionary<string, Guid>> IndexDirectoriesAsync(
+        /// <returns>Every indexed folder's identifier by path, and how many rows this call created.</returns>
+        private async Task<(Dictionary<string, Guid> Keys, int Added)> IndexDirectoriesAsync(
             LibraryScanRequest scanOptions,
             IReadOnlyList<string> firstFillRoots,
             CancellationToken cancellationToken)
@@ -1359,6 +1393,8 @@ namespace DlnaServer.Host.Indexing
                 .GroupBy(static path => path.Count(StoredPath.IsSeparator))
                 .OrderBy(static level => level.Key);
 
+            var added = 0;
+
             foreach (var level in levels)
             {
                 var pending = new List<MediaDirectoryCreateDto>();
@@ -1393,16 +1429,16 @@ namespace DlnaServer.Host.Indexing
 
                     if (pending.Count >= BatchSize)
                     {
-                        await FlushDirectoriesAsync(pending, keys, cancellationToken);
+                        added += await FlushDirectoriesAsync(pending, keys, cancellationToken);
                     }
                 }
 
-                await FlushDirectoriesAsync(pending, keys, cancellationToken);
+                added += await FlushDirectoriesAsync(pending, keys, cancellationToken);
             }
 
             await RerootKnownDirectoriesAsync(storedByPath, sourceRoots, keys, cancellationToken);
 
-            return keys;
+            return (keys, added);
         }
 
         /// <summary>
@@ -1460,14 +1496,15 @@ namespace DlnaServer.Host.Indexing
             }
         }
 
-        private async Task FlushDirectoriesAsync(
+        // Returns how many rows were created.
+        private async Task<int> FlushDirectoriesAsync(
             List<MediaDirectoryCreateDto> pending,
             Dictionary<string, Guid> keys,
             CancellationToken cancellationToken)
         {
             if (pending.Count == 0)
             {
-                return;
+                return 0;
             }
 
             var stored = await _directories.AddRangeAsync(pending, cancellationToken);
@@ -1478,6 +1515,8 @@ namespace DlnaServer.Host.Indexing
             }
 
             pending.Clear();
+
+            return stored.Count;
         }
 
         /// <remarks>

@@ -8,6 +8,8 @@
 @inject IAdminUrls Urls
 @inject ISubtitleRepository Subtitles
 @inject ISubtitleFileChecker SubtitleChecker
+@inject ILogger<Preview> Logger
+@using Microsoft.AspNetCore.Http
 
 @if (_details is null)
 {
@@ -179,10 +181,11 @@ else
         </Panel>
     }
 
-    @* Subtitle files for a video, lyrics for a song - a picture has neither. *@
-    @if (_details.File.Mime.ToMedia() is DlnaMedia.Video or DlnaMedia.Audio)
+    @* Subtitle files for a video, lyrics for a song - a picture has neither. Not in the prerender: the editor
+       reads its links and checks each hand-added one on disc, which the circuit does again a moment later. *@
+    @if (!IsPrerendering && _details.File.Mime.ToMedia() is DlnaMedia.Video or DlnaMedia.Audio)
     {
-        <SubtitleEditor File="_details.File" OnCompleted="OnParametersSetAsync" />
+        <SubtitleEditor File="_details.File" OnCompleted="OnSubtitlesChangedAsync" />
     }
 
     @if (_tags.Count > 0)
@@ -205,7 +208,7 @@ else
                             @foreach (var tag in _tags)
                             {
                                 <tr>
-                                    <td>@(tag.StreamIndex is { } index ? index.ToString() : "file")</td>
+                                    <td>@(tag.StreamIndex is { } index ? index.ToString(CultureInfo.InvariantCulture) : "file")</td>
                                     <td>@tag.Name</td>
                                     <td class="tagvalue">@tag.Value</td>
                                 </tr>
@@ -271,6 +274,13 @@ else
     [Parameter]
     public Guid? DirectoryId { get; set; }
 
+    // Present only while the page is being prerendered - see LoadAsync.
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    // .NET 8 has no RendererInfo: a cascaded HttpContext is how a component knows it is being prerendered.
+    private bool IsPrerendering => HttpContext is not null;
+
     private MediaFileDetailsDto? _details;
     private IReadOnlyList<MediaFileTagDto> _tags = [];
     private Guid? _previous;
@@ -335,6 +345,16 @@ else
             return;
         }
 
+        // The prerender draws the player, the title and the facts and stops there. Everything below is read
+        // again the moment the circuit attaches, so reading it here too doubled every visit and every
+        // Next/Previous; the tags, the subtitle download and "N of M" appear when the circuit does.
+        if (IsPrerendering)
+        {
+            LogPrerenderedWithDetailsOnly(Logger, FileId);
+
+            return;
+        }
+
         // Its own read: these are wanted by this page and by nothing on the renderer path, so they are
         // deliberately not part of the details every Browse response goes through.
         _tags = await Files.GetTagsAsync(FileId, cancellationToken);
@@ -361,6 +381,24 @@ else
         _index = neighbours.Index;
         _previous = neighbours.PreviousPublicId;
         _next = neighbours.NextPublicId;
+    }
+
+    /// <remarks>
+    /// A subtitle edit changes the file's subtitle flags and its linked files, and nothing else this page
+    /// shows - so the details and the download count are read again, and the tags and the neighbours, which
+    /// it cannot have changed, are not. The editor has already re-read its own list.
+    /// </remarks>
+    private Task OnSubtitlesChangedAsync()
+    {
+        return RunGatedAsync(async cancellationToken =>
+        {
+            _details = await Files.GetWithDetailsAsync(FileId, cancellationToken);
+            _subtitleCount = _details is null
+                ? 0
+                : await CountUsableSubtitlesAsync(_details.File, cancellationToken);
+
+            LogReloadedAfterSubtitleEdit(Logger, FileId, _subtitleCount);
+        });
     }
 
     // The same rule AdminMediaController.GetSubtitles serves by, so the button's wording matches what arrives.

@@ -4,6 +4,7 @@
 @inject ISettingsWriter Writer
 @inject ISourceFolderChecker SourceFolders
 @inject ISettingsPreflight Preflight
+@inject ILogger<Settings> Logger
 
 <PageHeader Title="Settings">
     Saved to the server's settings file. Most changes take effect as soon as you save; the ones that need
@@ -82,7 +83,7 @@
         <ChildContent>
             <div class="checkrow">
                 <textarea id="sources" rows="4" @bind="_sourceFolders"></textarea>
-                <button type="button" @onclick="CheckSourceFolders" disabled="@_saving">Check</button>
+                <button type="button" @onclick="CheckSourceFoldersAsync" disabled="@(_saving || _checking)">Check</button>
             </div>
             @if (_sourceFolderChecks.Count > 0)
             {
@@ -231,7 +232,7 @@
                validator answers that one without touching the disc, and refuses the save. *@
             <div class="checkrow">
                 <input id="uploadFolder" type="text" @bind="_edited.Upload.DestinationFolder" />
-                <button type="button" @onclick="CheckUploadFolder" disabled="@_saving">Check</button>
+                <button type="button" @onclick="CheckUploadFolderAsync" disabled="@(_saving || _checking)">Check</button>
             </div>
             @if (_uploadFolderChecks.Count > 0)
             {
@@ -597,6 +598,9 @@
     private bool _failed;
     private bool _saving;
 
+    // A folder Check is running on the thread pool - see CheckOffTheCircuitAsync.
+    private bool _checking;
+
     protected override void OnInitialized()
     {
         Reload();
@@ -787,10 +791,44 @@
         _message = null;
     }
 
-    private void CheckSourceFolders()
+    private async Task CheckSourceFoldersAsync()
     {
         // The same split the save performs, so what is checked is exactly what would be written.
-        _sourceFolderChecks = SourceFolders.Check(SplitLines(_sourceFolders));
+        var folders = SplitLines(_sourceFolders);
+
+        if (await CheckOffTheCircuitAsync(folders) is { } checks)
+        {
+            _sourceFolderChecks = checks;
+        }
+    }
+
+    /// <summary>
+    /// Runs the folder check on the thread pool, with both Check buttons disabled meanwhile; null when a
+    /// check is already running.
+    /// </summary>
+    /// <remarks>
+    /// The check opens each folder, and on a NAS the first touch of a spun-down drive can take seconds -
+    /// run on the circuit's own thread, that froze the whole page until the drive answered.
+    /// </remarks>
+    private async Task<IReadOnlyList<SourceFolderCheck>?> CheckOffTheCircuitAsync(IReadOnlyCollection<string> folders)
+    {
+        if (_checking)
+        {
+            LogCheckRefusedWhileRunning(Logger);
+
+            return null;
+        }
+
+        _checking = true;
+
+        try
+        {
+            return await Task.Run(() => SourceFolders.Check(folders));
+        }
+        finally
+        {
+            _checking = false;
+        }
     }
 
     /// <remarks>
@@ -798,7 +836,7 @@
     /// go to any source folder - so it is answered in words instead of being handed to the checker, which
     /// would call it "Blank." and colour it as a fault.
     /// </remarks>
-    private void CheckUploadFolder()
+    private async Task CheckUploadFolderAsync()
     {
         var folder = _edited.Upload.DestinationFolder;
 
@@ -810,8 +848,11 @@
             return;
         }
 
-        _uploadFolderChecks = SourceFolders.Check([folder]);
-        _uploadFolderNote = null;
+        if (await CheckOffTheCircuitAsync([folder]) is { } checks)
+        {
+            _uploadFolderChecks = checks;
+            _uploadFolderNote = null;
+        }
     }
 
     private static List<string> SplitLines(string value)

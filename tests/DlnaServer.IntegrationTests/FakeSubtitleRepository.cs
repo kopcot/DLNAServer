@@ -7,10 +7,13 @@ namespace DlnaServer.IntegrationTests
     /// <summary>
     /// An <see cref="ISubtitleRepository"/> answering reads from a list a test fills in, for tests about
     /// what the file server and the DIDL mapping do with the links rather than how they are stored.
+    /// Hand-added links are recorded, not stored, for tests about which file the admin UI links to.
     /// </summary>
     internal sealed class FakeSubtitleRepository : ISubtitleRepository
     {
         public List<SubtitleFileDto> Links { get; } = [];
+
+        public List<(Guid MediaFilePublicId, string RelativePath)> AddedManually { get; } = [];
 
         public Task<(int Added, int Dropped)> SyncAutomaticAsync(
             IReadOnlyDictionary<string, HashSet<string>> fileNamesByDirectory,
@@ -45,7 +48,9 @@ namespace DlnaServer.IntegrationTests
             string? language,
             CancellationToken cancellationToken = default)
         {
-            throw new NotSupportedException("Editing is covered against the real repository.");
+            AddedManually.Add((mediaFilePublicId, relativePath));
+
+            return Task.FromResult(true);
         }
 
         public Task RemoveAsync(Guid publicId, CancellationToken cancellationToken = default)

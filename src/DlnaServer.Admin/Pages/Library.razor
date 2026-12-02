@@ -2,10 +2,16 @@
 @page "/admin/library/{DirectoryId:guid}"
 @rendermode InteractiveServer
 @inherits AdminPageBase
+@using DlnaServer.Core.Contracts.Processing
 @inject IMediaDirectoryRepository Directories
 @inject IMediaFileRepository Files
 @inject IOptionsMonitor<DlnaOptions> Options
 @inject IAdminUrls Urls
+@inject ILibraryChangeSignal Changes
+@inject ITemporaryFolderVisibility Visibility
+@inject ITechnicalTooltips Tooltips
+@inject TimeProvider Time
+@inject ILogger<Library> Logger
 
 @if (_missing)
 {
@@ -146,11 +152,26 @@ else
     /// </remarks>
     private const int PageSize = 200;
 
-    // The same long interval the dashboard refreshes its counts on: this is a database read, and a newly
-    // indexed file is not worth a round trip per circuit per second.
+    // Long, because a tick may read the database, and a newly indexed file is not worth a round trip per
+    // circuit per second. Most ticks read nothing - see RecentRefreshReason.
     private static readonly TimeSpan _recentRefreshInterval = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// How long <em>Recently added</em> may go unread while nothing says it changed.
+    /// </summary>
+    /// <remarks>
+    /// The safety net under <see cref="RecentRefreshReason"/>, for a change that moves nothing it watches -
+    /// a preview rebuilt on a file that already had one keeps its stamps and gets a new image.
+    /// </remarks>
+    internal static readonly TimeSpan RecentFallbackInterval = TimeSpan.FromMinutes(10);
+
     private const string RecentRefreshFailure = "Recently added could not be refreshed.";
+
+    private readonly HiddenFolderKey _hiddenKey = new();
+
+    // What Recently added was last read under, and when - see RecentRefreshReason.
+    private RecentListKey _recentKey;
+    private DateTimeOffset _recentReadAt;
 
     private MediaDirectoryDto? _directory;
     private IReadOnlyList<MediaDirectoryDto> _trail = [];
@@ -207,14 +228,29 @@ else
                     continue;
                 }
 
+                var key = CurrentRecentKey();
+                var now = Time.GetUtcNow();
+
+                if (RecentRefreshReason(_recentKey, key, _recent, now - _recentReadAt) is not { } reason)
+                {
+                    LogRecentRefreshSkipped(Logger, key.Generation);
+
+                    continue;
+                }
+
+                LogRecentRefreshing(Logger, reason);
+
                 // Guarded, not only gated: this task is discarded, so a DbException - "database is
                 // locked" while VACUUM holds the file - would end the loop and freeze the list silently.
                 Message = WithoutRecentRefreshFailure(Message);
 
                 await RunGuardedAsync(
-                    async token => _recent = await Files.GetRecentlyAddedAsync(
-                        Options.CurrentValue.Library.RecentlyAddedCount,
-                        token),
+                    async token =>
+                    {
+                        _recent = await Files.GetRecentlyAddedAsync(key.Count, token);
+                        _recentKey = key;
+                        _recentReadAt = now;
+                    },
                     RecentRefreshFailure);
 
                 await InvokeAsync(StateHasChanged);
@@ -224,6 +260,61 @@ else
         {
             // The operator navigated away, or the circuit went down. Nothing left to refresh.
         }
+    }
+
+    /// <summary>
+    /// Why <em>Recently added</em> has to be read again, or null when the list on screen is still right.
+    /// </summary>
+    /// <remarks>
+    /// The list used to be re-read every thirty seconds whatever happened - a read of thirty full records
+    /// and a re-render of thirty tiles, forever, per open tab. A new, moved, retyped or removed file moves
+    /// the change generation, and hiding a folder or changing how many to show changes the key; what moves
+    /// neither is a file getting its details or preview, which is why a list still showing such a file is
+    /// read on every tick as before, so a new preview still appears within thirty seconds. docs/history.md 6u
+    /// turned the plain generation gate down for exactly that wait. A file whose processing was given up is
+    /// not waiting for anything (<see cref="MediaProcessingProgress"/>), so it does not hold the gate open.
+    /// The tooltip switch is in the key because the tiles draw their provenance only while it is on.
+    /// </remarks>
+    internal static string? RecentRefreshReason(
+        RecentListKey shownUnder,
+        RecentListKey current,
+        IReadOnlyList<MediaFileDto> shown,
+        TimeSpan sinceRead)
+    {
+        if (shownUnder.Generation != current.Generation)
+        {
+            return "the library changed";
+        }
+
+        if (!string.Equals(shownUnder.HiddenFolders, current.HiddenFolders, StringComparison.Ordinal))
+        {
+            return "the hidden folders changed";
+        }
+
+        if (shownUnder.Count != current.Count)
+        {
+            return "the number of files to show changed";
+        }
+
+        if (shownUnder.Tooltips != current.Tooltips)
+        {
+            return "the technical tooltips were turned on or off";
+        }
+
+        if (sinceRead >= RecentFallbackInterval)
+        {
+            return "the list reached its age limit";
+        }
+
+        for (var index = 0; index < shown.Count; index++)
+        {
+            if (MediaProcessingProgress.IsAwaitingProcessing(shown[index]))
+            {
+                return "a file it shows is still waiting for its details or preview";
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -290,11 +381,23 @@ else
             _files = [];
             _fileTotal = 0;
 
-            // Only at the top: inside a folder the newest files of the whole library would be noise.
-            _recent = await Files.GetRecentlyAddedAsync(
-                Options.CurrentValue.Library.RecentlyAddedCount,
-                cancellationToken);
+            // Only at the top: inside a folder the newest files of the whole library would be noise. The key
+            // is read before the list, so a change landing during the read is caught by the next tick.
+            var key = CurrentRecentKey();
+
+            _recent = await Files.GetRecentlyAddedAsync(key.Count, cancellationToken);
+            _recentKey = key;
+            _recentReadAt = Time.GetUtcNow();
         }
+    }
+
+    private RecentListKey CurrentRecentKey()
+    {
+        return new RecentListKey(
+            Changes.Generation,
+            _hiddenKey.For(Visibility.HiddenFromListings),
+            Options.CurrentValue.Library.RecentlyAddedCount,
+            Tooltips.IsEnabled);
     }
 
     private Task ShowMoreFoldersAsync()
@@ -390,4 +493,9 @@ else
             ? Urls.Library(parentId)
             : Urls.LibraryRoot;
     }
+
+    /// <summary>
+    /// What decides what <em>Recently added</em> shows, other than processing.
+    /// </summary>
+    internal readonly record struct RecentListKey(long Generation, string HiddenFolders, int Count, bool Tooltips);
 }

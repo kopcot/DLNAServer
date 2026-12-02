@@ -12,12 +12,13 @@ namespace DlnaServer.Host.Indexing
             EventId = 2,
             Level = LogLevel.Information,
             Message = "Library scan finished: +{FilesAdded} added, ~{FilesUpdated} changed, "
-                + "-{FilesRemoved} file(s) and -{DirectoriesRemoved} directory(ies) removed; "
+                + "-{FilesRemoved} file(s) removed, +{DirectoriesAdded} and -{DirectoriesRemoved} directory(ies); "
                 + "index now holds {TotalFiles} file(s) in {TotalDirectories} directory(ies)")]
         private partial void LogScanFinished(
             int filesAdded,
             int filesUpdated,
             int filesRemoved,
+            int directoriesAdded,
             int directoriesRemoved,
             int totalFiles,
             int totalDirectories);
@@ -292,5 +293,14 @@ namespace DlnaServer.Host.Indexing
             Level = LogLevel.Debug,
             Message = "'{Directory}' could not be listed ({Reason}), so no file indexed in it counts as absent")]
         private partial void LogFolderUnreadableForAbsence(string directory, string reason);
+
+        /// <summary>
+        /// Debug: a pass completed without changing a file, folder or subtitle link, so the library was not marked.
+        /// </summary>
+        [LoggerMessage(
+            EventId = 32,
+            Level = LogLevel.Debug,
+            Message = "Index pass changed nothing, so the library change signal was left as it is")]
+        private partial void LogUnchangedPassNotMarked();
     }
 }

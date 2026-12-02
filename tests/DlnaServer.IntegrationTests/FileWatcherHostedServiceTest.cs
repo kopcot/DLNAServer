@@ -835,7 +835,7 @@ namespace DlnaServer.IntegrationTests
 
                 return Fail
                     ? throw new InvalidOperationException("the database is locked")
-                    : Task.FromResult(new LibraryIndexResult(0, 0, 0, 0, 0, 0));
+                    : Task.FromResult(new LibraryIndexResult(0, 0, 0, 0, 0, 0, 0, 0, 0));
             }
         }
 

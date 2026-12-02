@@ -9,6 +9,7 @@
 @inject ISubtitleRepository Subtitles
 @inject ISubtitleFileChecker Checker
 @inject ILibraryChangeSignal Changes
+@inject ILogger<SubtitleEditor> Logger
 
 <Panel Heading="Subtitle files">
     <p class="muted">
@@ -55,7 +56,7 @@
         <ChildContent>
             <div class="checkrow">
                 <input id="subtitlePath" type="text" placeholder="film.en.srt or Subs/film.srt" @bind="_path" />
-                <button type="button" @onclick="() => Check()" disabled="@_busy">Check</button>
+                <button type="button" @onclick="CheckAsync" disabled="@_busy">Check</button>
                 <button type="button" class="primary" @onclick="AddAsync" disabled="@_busy">Add</button>
             </div>
             @if (_verdict is not null)
@@ -116,33 +117,82 @@
         }
     }
 
-    // Returns the path to store, or null when it cannot be used.
-    private string? Check()
+    private Task CheckAsync()
     {
-        _isUsable = Checker.TryCheck(MediaDirectory, _path, out var relativePath, out var problem);
-        _verdict = _isUsable
-            ? "Found, and allowed."
-            : problem;
+        return CheckPathAsync();
+    }
 
-        return _isUsable
-            ? relativePath
-            : null;
+    /// <summary>
+    /// Returns the path to store, or null when it cannot be used, and the file the check was made for.
+    /// </summary>
+    /// <remarks>
+    /// Off the circuit's thread: the check touches the disc, and the first touch of a spun-down drive can
+    /// take seconds, during which the page would not answer at all. The buttons are disabled meanwhile.
+    /// <para>
+    /// The page can step to another file during that wait and hands this editor the new one, so the file is
+    /// taken before the hop and returned: a path checked against one file's folder is linked to that file,
+    /// never to the one shown when the check came back. Its verdict is not shown against the new file.
+    /// </para>
+    /// </remarks>
+    private async Task<(string? RelativePath, MediaFileDto File)> CheckPathAsync()
+    {
+        var file = File;
+        var directory = Path.GetDirectoryName(file.FullPath) ?? string.Empty;
+        var path = _path;
+
+        _busy = true;
+
+        bool isUsable;
+        string relativePath;
+        string problem;
+
+        try
+        {
+            (isUsable, relativePath, problem) = await Task.Run(() =>
+            {
+                var usable = Checker.TryCheck(directory, path, out var relative, out var reason);
+
+                return (usable, relative, reason);
+            });
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        if (_loadedFor == file.PublicId)
+        {
+            _isUsable = isUsable;
+            _verdict = isUsable
+                ? "Found, and allowed."
+                : problem;
+        }
+        else
+        {
+            LogVerdictForAnotherFile(Logger, file.PublicId, _loadedFor, isUsable);
+        }
+
+        return isUsable
+            ? (relativePath, file)
+            : (null, file);
     }
 
     private async Task AddAsync()
     {
-        if (Check() is not { } relativePath)
+        var (relativePath, file) = await CheckPathAsync();
+
+        if (relativePath is null)
         {
             return;
         }
 
         // The same reading a scan makes, and only for a name that starts with this file's own.
-        var language = SubtitleMatcher.GuessLanguage(relativePath, File.FileName);
+        var language = SubtitleMatcher.GuessLanguage(relativePath, file.FileName);
 
         var isAdded = false;
 
         await WriteAsync(
-            async token => isAdded = await Subtitles.AddManualAsync(File.PublicId, relativePath, language, token),
+            async token => isAdded = await Subtitles.AddManualAsync(file.PublicId, relativePath, language, token),
             "The subtitle could not be added.");
 
         // What was typed stays when the write failed, so the operator can try again without retyping it.
@@ -158,8 +208,12 @@
             return;
         }
 
-        _path = null;
-        _verdict = null;
+        // Stepping to another file already cleared the box, and anything typed since belongs to that file.
+        if (_loadedFor == file.PublicId)
+        {
+            _path = null;
+            _verdict = null;
+        }
     }
 
     private Task RemoveAsync(SubtitleFileDto link)
@@ -209,18 +263,25 @@
                 : [];
 
             // Manual links only: an automatic one is found by the scan itself, so it cannot outlive its file.
-            var missing = new Dictionary<Guid, string>();
+            // Checked off the circuit's thread, for the reason CheckPathAsync gives.
+            var shown = _links;
+            var directory = MediaDirectory;
 
-            foreach (var link in _links)
+            _missing = await Task.Run(() =>
             {
-                if (link.Source == SubtitleSource.Manual
-                    && !Checker.TryCheck(MediaDirectory, link.RelativePath, out _, out var problem))
-                {
-                    missing[link.PublicId] = problem;
-                }
-            }
+                var missing = new Dictionary<Guid, string>();
 
-            _missing = missing;
+                foreach (var link in shown)
+                {
+                    if (link.Source == SubtitleSource.Manual
+                        && !Checker.TryCheck(directory, link.RelativePath, out _, out var problem))
+                    {
+                        missing[link.PublicId] = problem;
+                    }
+                }
+
+                return missing;
+            });
         });
     }
 }

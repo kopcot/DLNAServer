@@ -14,7 +14,8 @@
         <div class="searchform">
             <FormField Label="Name contains" For="name">
                 <ChildContent>
-                    <input id="name" type="text" @bind="_criteria.Name" @bind:event="oninput"
+                    @* Bound on change, not per keystroke, for the reason the file search gives. *@
+                    <input id="name" type="text" @bind="_criteria.Name"
                            @onkeyup="OnKeyUp" placeholder="part of the folder name" />
                 </ChildContent>
                 <Hint>The folder's own name, without the path above it.</Hint>
@@ -22,7 +23,7 @@
 
             <FormField Label="Path contains" For="path">
                 <ChildContent>
-                    <input id="path" type="text" @bind="_criteria.Path" @bind:event="oninput"
+                    <input id="path" type="text" @bind="_criteria.Path"
                            @onkeyup="OnKeyUp" placeholder="part of the full path" />
                 </ChildContent>
                 <Hint>Searches the whole path, so typing a parent folder's name finds everything inside it.</Hint>
