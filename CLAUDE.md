@@ -41,7 +41,7 @@ question needs settling, and write nothing into it.
 >
 > **State.** Running on the NAS, working set 563.4 MB → **177.7 MB** after the memory pass and
 > **202.3 MB** read on 2026-11-30 after 12 h on `2.1.1129`, a television plays from it,
-> **1,741 tests at 0 warnings**, no vulnerable packages. **The NAS was last seen on `2.1.1201+56e7e08`**:
+> **1,766 tests at 0 warnings**, no vulnerable packages. **The NAS was last seen on `2.1.1201+56e7e08`**:
 > `http://192.168.1.200:26853/admin/about` reported it on 2026-12-01 (re-read the same evening), on .NET 8.0.20,
 > deployed with `NasBuild.sh` to `T:\apps\Dlna-server` on 2026-12-01 20:04 - `56e7e08` is the commit before
 > perf batch B3, so it is behind any later commit, and the restart leak is verified gone there (three

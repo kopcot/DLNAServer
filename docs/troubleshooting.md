@@ -75,8 +75,11 @@ layout produces, and it means every setting in the file is being ignored.
 If **an edit** to `config.json` is not taking effect, look for what the server wrote when it noticed the
 change: `changed on disc; reading it again`, then either `its values are applied`, or a warning that the
 file was not re-read because it could not be parsed or was missing - the server keeps running on the last
-good values - or that its values were rejected, followed by the validation errors. Fix the file and save it
-again; nothing needs a restart unless the setting itself does.
+good values - or that its values were rejected, followed by the validation errors. The validation errors are
+logged once per bad edit, not on every read, and `passes validation again` marks the fix. A save that leaves
+the file byte for byte as the server last read it is not read again, so it writes no `reading it again`
+line. Fix the file and save it again; nothing needs a restart unless the setting itself does. An edit to
+`appsettings.json` does need one: only `config.json` is watched.
 
 ## The watcher keeps faulting on a large library
 

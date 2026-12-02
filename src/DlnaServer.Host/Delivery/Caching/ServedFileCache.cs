@@ -69,10 +69,26 @@ namespace DlnaServer.Host.Delivery.Caching
         /// </summary>
         private long _databaseFills;
 
+        /// <summary>
+        /// Evicted media bytes that ask for a collection, about the size of a large-object-heap region.
+        /// </summary>
+        /// <remarks>
+        /// A smaller dead payload is left to the next collection the runtime makes on its own: one evicted photo or
+        /// song used to force a full blocking collection of its own, about one a minute through a slideshow.
+        /// </remarks>
+        internal const long EvictedBytesPerCollection = 32 * BytesPerMegabyte;
+
         private static int _blockGCCollectInProgress;
 
-        // Set by every film eviction, so one that lands while a collection is already running gets another.
+        // Set by every eviction that asks for a collection, so one landing while a collection runs gets another.
         private static int _blockGCCollectRequested;
+
+        private static long _evictedBytesSinceCollection;
+
+        // The gen2 count the tally above was started under; a gen2 since then has already freed what it counts.
+        private static int _gen2CountOfTally = -1;
+
+        private static long _evictionCollections;
 
         private readonly IOptionsMonitor<DlnaOptions> _options;
         private readonly ILogger<ServedFileCache> _logger;
@@ -238,19 +254,67 @@ namespace DlnaServer.Host.Delivery.Caching
 
             if (contentClass == CachedContentClass.Media)
             {
-                entry.RegisterPostEvictionCallback(OnMediaEvicted);
+                // The logger as state, not this store: a collection still pending must not root a disposed store.
+                entry.RegisterPostEvictionCallback(OnMediaEvicted, _logger);
             }
 
             LogStored(filePath, content.Length, contentClass);
         }
 
         /// <summary>
-        /// Whether the collection an evicted film asked for is still running.
+        /// Whether the collection evicted media asked for is still running.
         /// </summary>
         internal static bool IsCollectingEvictedMedia => Volatile.Read(ref _blockGCCollectInProgress) != 0;
 
+        /// <summary>
+        /// Collections an eviction has forced since the process started.
+        /// </summary>
+        internal static long EvictionCollections => Interlocked.Read(ref _evictionCollections);
+
+        /// <summary>
+        /// Adds an evicted payload to the tally, and reports whether the tally has reached
+        /// <see cref="EvictedBytesPerCollection"/> and so asks for a collection.
+        /// </summary>
+        /// <remarks>
+        /// A gen2 since the tally started - one the runtime made on its own, or the last forced one - has already
+        /// freed every payload counted before it, so the tally starts again. Lock-free and approximate under a race:
+        /// the worst case is a collection one payload early or late.
+        /// <para>
+        /// <c>internal</c> with the gen2 count passed in, so the threshold is asserted without a collection
+        /// happening in the middle of the test.
+        /// </para>
+        /// </remarks>
+        internal static bool IsCollectionDue(long evictedBytes, int gen2Count)
+        {
+            if (Interlocked.Exchange(ref _gen2CountOfTally, gen2Count) != gen2Count)
+            {
+                _ = Interlocked.Exchange(ref _evictedBytesSinceCollection, 0);
+            }
+
+            if (Interlocked.Add(ref _evictedBytesSinceCollection, evictedBytes) < EvictedBytesPerCollection)
+            {
+                return false;
+            }
+
+            _ = Interlocked.Exchange(ref _evictedBytesSinceCollection, 0);
+
+            return true;
+        }
+
         private static void OnMediaEvicted(object key, object? value, EvictionReason reason, object? state)
         {
+            var evictedBytes = value is ReadOnlyMemory<byte> payload
+                ? payload.Length
+                : 0;
+            var logger = (ILogger)state!;
+
+            if (!IsCollectionDue(evictedBytes, GC.CollectionCount(2)))
+            {
+                LogEvictionCollectionNotDue(logger, evictedBytes, reason);
+
+                return;
+            }
+
             Volatile.Write(ref _blockGCCollectRequested, 1);
 
             if (Interlocked.Exchange(ref _blockGCCollectInProgress, 1) != 0)
@@ -261,25 +325,58 @@ namespace DlnaServer.Host.Delivery.Caching
             // Not collected here: MemoryCache holds the evicted entry, and so its buffer, until this callback
             // returns, so a collection inside it could never free the film that triggered it. On the NAS
             // that left 264.9 MB on the large object heap with the cache empty, until a manual release.
-            _ = CollectEvictedMediaAsync();
+            _ = CollectEvictedMediaAsync(logger);
         }
 
-        private static async Task CollectEvictedMediaAsync()
+        /// <remarks>
+        /// <b>Not compacting, and no <see cref="GCLargeObjectHeapCompactionMode.CompactOnce"/>.</b> What released the
+        /// 264.9 MB was running the collection after the callback had let go of the buffer, not compacting: a dead
+        /// film that owns its large-object-heap region has that region returned either way. That was measured only
+        /// for such films and under a heap hard limit; smaller payloads sharing a region, and a heap with no limit,
+        /// are unmeasured (decisions.md 7b). Compacting slid every live film behind the freed one with every thread
+        /// suspended - 21.3 ms against 6.1 ms in a 2 GB container with 512 MB of films still live, and the review
+        /// measured 266 ms for 1.75 GB moved on a dev box (ADR 0054). Compaction stays on <i>Empty the memory</i>,
+        /// where an operator asked for it.
+        /// </remarks>
+        private static async Task CollectEvictedMediaAsync(ILogger logger)
         {
             do
             {
-                Volatile.Write(ref _blockGCCollectRequested, 0);
+                try
+                {
+                    // Long enough for the callback that queued this to have returned, and for any other film
+                    // evicted by the same sweep to be released with it by one collection instead of several.
+                    await Task.Delay(TimeSpan.FromSeconds(1));
 
-                // Long enough for the callback that queued this to have returned, and for any other film
-                // evicted by the same sweep to be released with it by one collection instead of several.
-                await Task.Delay(TimeSpan.FromSeconds(1));
+                    // Cleared only now, so an eviction during the wait is served by this collection, not a second empty one.
+                    Volatile.Write(ref _blockGCCollectRequested, 0);
 
-                GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                    var heapBefore = GC.GetTotalMemory(forceFullCollection: false);
 
-                Volatile.Write(ref _blockGCCollectInProgress, 0);
+                    // As of the last collection of any kind: committed memory has no cheaper live reading.
+                    var committedBefore = GC.GetGCMemoryInfo().TotalCommittedBytes;
+
+                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
+                    _ = Interlocked.Increment(ref _evictionCollections);
+
+                    var collection = GC.GetGCMemoryInfo(GCKind.FullBlocking);
+
+                    LogEvictionCollected(
+                        logger,
+                        collection.PauseDurations[0].TotalMilliseconds,
+                        collection.Compacted,
+                        heapBefore / BytesPerMegabyte,
+                        GC.GetTotalMemory(forceFullCollection: false) / BytesPerMegabyte,
+                        committedBefore / BytesPerMegabyte,
+                        collection.TotalCommittedBytes / BytesPerMegabyte);
+                }
+                finally
+                {
+                    // Always: the flag is static, so one throw leaving it set would stop every later forced collection.
+                    Volatile.Write(ref _blockGCCollectInProgress, 0);
+                }
             }
-            // Again if a film was evicted meanwhile - unless its own callback has already started a run.
+            // Again if an eviction asked meanwhile - unless its own callback has already started a run.
             while (Volatile.Read(ref _blockGCCollectRequested) != 0
                 && Interlocked.Exchange(ref _blockGCCollectInProgress, 1) == 0);
         }

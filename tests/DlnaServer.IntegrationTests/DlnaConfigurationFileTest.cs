@@ -445,6 +445,122 @@ namespace DlnaServer.IntegrationTests
         }
 
         /// <summary>
+        /// A Settings save loads the file itself, and the watcher then reported the same write and read and
+        /// validated it a second time.
+        /// </summary>
+        [Test]
+        public async Task Add_WhenTheWatcherSeesTheBytesTheLastLoadRead_DoesNotReadThemAgain()
+        {
+            // Arrange
+            using var logs = new RecordingLoggerProvider();
+            IConfiguration configuration = AddWatched(onReloadFailure: static _ => { }, onValuesRetained: static _ => { });
+            var provider = ((IConfigurationRoot)configuration).Providers.OfType<LastGoodJsonConfigurationProvider>().Single();
+            provider.Logger = logs.CreateLogger(typeof(LastGoodJsonConfigurationProvider).FullName!);
+            var temporary = _configurationPath + ".tmp";
+            File.WriteAllText(temporary, """
+                { "Dlna": { "Server": { "Port": 26861 } } }
+                """);
+            File.Move(temporary, _configurationPath, overwrite: true);
+
+            // Act
+            provider.Load();
+            var skipped = await WaitForReloadAsync(
+                configuration: configuration,
+                condition: () => logs.Entries.Any(e => e.EventId.Id == 5));
+
+            // Assert
+            skipped.Should().BeTrue(
+                "because the watcher must notice the save and recognise the bytes the save's own load already read");
+            logs.Entries.Should().NotContain(e => e.EventId.Id == 1,
+                "because a file that holds what was last read is not read and validated a second time");
+            configuration["Dlna:Server:Port"].Should().Be("26861",
+                "because the save's own load is what applied the file");
+        }
+
+        /// <summary>
+        /// The skip must not swallow a real edit made after a load.
+        /// </summary>
+        [Test]
+        public async Task Add_WhenTheFileChangesAfterALoad_StillReadsTheEdit()
+        {
+            // Arrange
+            using var logs = new RecordingLoggerProvider();
+            IConfiguration configuration = AddWatched(onReloadFailure: static _ => { }, onValuesRetained: static _ => { });
+            var provider = ((IConfigurationRoot)configuration).Providers.OfType<LastGoodJsonConfigurationProvider>().Single();
+            provider.Logger = logs.CreateLogger(typeof(LastGoodJsonConfigurationProvider).FullName!);
+            provider.Load();
+
+            // Act
+            // The same length as the file the load read, so only the content tells the two apart.
+            File.WriteAllText(_configurationPath, LastGoodFile.Replace("26852", "26853", StringComparison.Ordinal));
+            var applied = await WaitForReloadAsync(
+                configuration: configuration,
+                condition: () => configuration["Dlna:Server:Port"] == "26853");
+
+            // Assert
+            applied.Should().BeTrue(
+                "because an edit of the same length after a load is a real change and has to be read");
+            (await WaitForReloadAsync(configuration: configuration, condition: () => logs.Entries.Any(e => e.EventId.Id == 2)))
+                .Should().BeTrue(
+                    "because the edit is applied by the watcher's own read, not skipped as unchanged");
+        }
+
+        /// <summary>
+        /// Each event of one save starts its own wait, and two waits that woke together both found the file
+        /// changed and both read it - seen on the scratch Host when a deleted file was restored.
+        /// </summary>
+        [Test]
+        public async Task Add_WhenSeveralChangeEventsWakeTogether_ReadsEachEditOnce()
+        {
+            // Arrange
+            const int Edits = 5;
+            using var logs = new RecordingLoggerProvider();
+            IConfiguration configuration = AddWatched(onReloadFailure: static _ => { }, onValuesRetained: static _ => { });
+            var provider = ((IConfigurationRoot)configuration).Providers.OfType<LastGoodJsonConfigurationProvider>().Single();
+            provider.Logger = logs.CreateLogger(typeof(LastGoodJsonConfigurationProvider).FullName!);
+            provider.Load();
+
+            // Act
+            for (var edit = 0; edit < Edits; edit++)
+            {
+                var port = $"2687{edit}";
+                File.WriteAllText(_configurationPath, LastGoodFile.Replace("26852", port, StringComparison.Ordinal));
+                await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => provider.ReloadAfterChangeAsync()));
+
+                // Lets the watcher's own events for this write finish before the next one.
+                await Task.Delay(TimeSpan.FromMilliseconds(500));
+            }
+
+            // Assert
+            configuration["Dlna:Server:Port"].Should().Be("26874",
+                "because the last edit is read and applied");
+            logs.Entries.Count(static e => e.EventId.Id == 1).Should().Be(Edits,
+                "because the change check and the read are one step, so waits waking together read each edit once");
+        }
+
+        /// <summary>
+        /// The file provider <c>ResolveFileProvider()</c> creates watches the whole folder, and the base class
+        /// never disposes it: every in-process restart left one more recursive watch running.
+        /// </summary>
+        [Test]
+        public void Dispose_ReleasesTheFileProviderTheSourceResolved()
+        {
+            // Arrange
+            var configuration = AddWatched(onReloadFailure: static _ => { }, onValuesRetained: static _ => { });
+            var provider = ((IConfigurationRoot)configuration).Providers.OfType<LastGoodJsonConfigurationProvider>().Single();
+            var fileProvider = provider.Source.FileProvider!;
+
+            // Act
+            configuration.Dispose();
+            _watched = null;
+            var watch = () => fileProvider.Watch("config.json");
+
+            // Assert
+            _ = watch.Should().Throw<ObjectDisposedException>(
+                "because the provider owns the file provider it resolved and disposes it, and its folder watch, with itself");
+        }
+
+        /// <summary>
         /// A file that parses but does not validate is applied by the provider and refused by the options
         /// monitor. Through the watcher the refusal surfaces as an exception out of the load, which must
         /// neither escape the callback nor stop the next edit being read.

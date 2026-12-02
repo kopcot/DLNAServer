@@ -59,6 +59,10 @@ namespace DlnaServer.Host.Configuration
                 // silently "not found" while the path in the source looks perfectly correct.
                 source.ResolveFileProvider();
 
+                // Not null only if the call above created it: the builder's shared provider is set later, in Build.
+                // Hazard: anything that rebuilds providers (Sources.Insert/Remove, SetBasePath) reuses a disposed one.
+                source.OwnsFileProvider = source.FileProvider is not null;
+
                 source.OnLoadException = context =>
                 {
                     if (!initialLoadCompleted)

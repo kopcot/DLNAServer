@@ -8,26 +8,28 @@ and limited memory - and what each one costs.
 Its purpose is acoustic, not throughput: the NAS drives are mechanical and audible in the room, so a file
 already sent should not wake a spun-down disc to be read again.
 
-**It is sized against the machine, not against a constant.** `FileCache.MaxTotalSizeInMegabytes` (1 GB) is
-additionally clamped to **half** of what the machine reports, and `MaxFileSizeInMegabytes` (512 MB) to half
-of whatever budget that yields. Production servers have 2-4 GB in total, so on the smallest supported
-machine the clamp and the configured value agree at 1 GB rather than one silently overriding the other.
-This is a deliberately generous share: the acoustic goal is what the memory buys, and a spun-up drive is
-the cost of being frugal here.
+**It is sized by configuration, with the machine as a backstop.** `FileCache.MaxTotalSizeInMegabytes`
+(256 MB by default and in the shipped `config.json`) is additionally clamped to **half** of what the
+runtime reports as available, and `MaxFileSizeInMegabytes` (32 MB) to half of whatever budget that yields.
+The available figure is already the runtime's own ceiling, so the clamp rarely binds: it is a guard against
+a nonsensical value, and the configured number is the control. The NAS runs 5,120 / 512 by choice
+([ADR 0011](ADR/0011-nas-byte-cache-limits-by-choice.md)), and raising either is an acoustic decision
+taken knowingly - the memory buys a drive that stays asleep.
 
 The startup line reports all three figures - configured, available and resolved - because the resolved
 budget is not always the configured one, and without the comparison a clamped value looks like a bug:
 
 ```
-Served-bytes cache holds up to 1024 MB (configured 1024 MB, machine reports 39907 MB)
+Served-bytes cache holds up to 256 MB (configured 256 MB, machine reports 39907 MB)
 ```
 
 A file above the per-file cap is never read into memory at all; it streams from the disc with range
 support. `IServedFileCache` exposes `BudgetInBytes` and `MaxFileSizeInBytes` so the resolved values are
 observable rather than inferred.
 
-A cached film is one contiguous 512 MB array on the large object heap, and that churn is what took the
-working set to 5073 MB on a box reporting 40 GB free, where the GC had no reason to compact. The budget and
+A cached film is one contiguous array on the large object heap - up to 512 MB at the NAS's per-file
+limit - and that churn under the old 1 GB / 512 MB defaults is what took the working set to 5073 MB on a
+box reporting 40 GB free, where the GC had no reason to collect. The budget and
 the per-file share bound how many such payloads can be held at once; whether that is enough on a 2 GB
 machine is a question for a measured constrained run, not for a default - see `docs/decisions.md` section 3b.
 
@@ -45,11 +47,24 @@ one request going away must not abandon the read the others are waiting on.
 
 **What it holds is observable.** `GET /manage/filecache` reports the resolved budget, bytes held, entry
 count, hit and miss counts, reads in flight, and **every cached path** - the last of these being the point,
-because a byte total cannot distinguish a cache doing its job from a leak. `GET /manage/filecache/clear`
+because a byte total cannot distinguish a cache doing its job from a leak. `POST /manage/filecache/clear`
 drops every payload and forces one compacting collection: cached payloads above 85 KB live on the large
 object heap, which is reclaimed only on a Gen2 collection and never compacted by default, so clearing
 without collecting would report success and hand nothing back to the operating system. That is the only
-place in the application that forces a collection, and only ever on an operator's request.
+collection that compacts, and only ever on an operator's request.
+
+**Two collections are forced without an operator, and neither compacts** (ADR 0054). An evicted film is
+released by one blocking collection about a second after the eviction - after the eviction callback has let
+go of the buffer, which is what frees it - once 32 MB of evicted media has piled up since the last gen2, so
+one photo or song no longer pays for a full collection of its own. A processing run that handled 50 files,
+or grew the working set by 64 MB, settles once at its end. Compacting was dropped from both because it is
+not what returns the memory: a dead film's region goes back either way - measured for films that own their
+region, under a heap hard limit; small payloads and a heap with no limit are open work (decisions.md 7b) - and compacting slid every
+live film behind the freed one with every thread suspended. In a 2 GB container with three films cached
+(777 MB on the large object heap) and one evicted, both shapes went to 512 MB and 532 MB committed; the
+pause was 21.3 ms compacting and 6.1 ms not. With only the one film live it was 10.8 against 10.7 ms. Each
+forced collection logs its pause (`ServedFileCache` EventId 10, with committed memory either side, and
+`MediaProcessingHostedService` EventId 11, both settle pauses).
 
 Do **not** pool these payloads. Handing MVC a stream over a rented buffer would let eviction return that
 buffer to the pool while a response is still writing it; GC-owned memory cannot fail that way, because the

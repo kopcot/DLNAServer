@@ -1,4 +1,5 @@
 using DlnaServer.Core.Delivery;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace DlnaServer.Host.Delivery.Caching
 {
@@ -59,5 +60,30 @@ namespace DlnaServer.Host.Delivery.Caching
             Level = LogLevel.Debug,
             Message = "Did not cache '{FilePath}': {Reason}")]
         private partial void LogNotCached(string filePath, string reason);
+
+        // Static, with the logger passed in: the eviction callback and the collection it queues hold no store.
+        [LoggerMessage(
+            EventId = 9,
+            Level = LogLevel.Debug,
+            Message = "Evicted {EvictedBytes} media bytes ({Reason}); not enough evicted since the last garbage collection "
+                + "to force one, so the runtime frees them with its next own garbage collection")]
+        private static partial void LogEvictionCollectionNotDue(ILogger logger, long evictedBytes, EvictionReason reason);
+
+        // Information: forced collections are rare by design now, and each one is the answer to "why a gen2?".
+        // Committed memory beside the heap: it is what a non-compacting collection may keep (ADR 0054).
+        [LoggerMessage(
+            EventId = 10,
+            Level = LogLevel.Information,
+            Message = "Forced a garbage collection for evicted media: paused {PauseMilliseconds:F1} ms, compacted {Compacted}, "
+                + "managed heap {BeforeMegabytes} MB -> {AfterMegabytes} MB, committed {CommittedBeforeMegabytes} MB "
+                + "at the previous garbage collection -> {CommittedAfterMegabytes} MB")]
+        private static partial void LogEvictionCollected(
+            ILogger logger,
+            double pauseMilliseconds,
+            bool compacted,
+            long beforeMegabytes,
+            long afterMegabytes,
+            long committedBeforeMegabytes,
+            long committedAfterMegabytes);
     }
 }

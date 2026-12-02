@@ -1,6 +1,5 @@
 using DlnaServer.Persistence;
 using DlnaServer.Core.Diagnostics;
-using System.Runtime;
 using System.Diagnostics;
 using System.Collections.Concurrent;
 using DlnaServer.Core.Configuration;
@@ -36,8 +35,7 @@ namespace DlnaServer.Host.Indexing
     /// The bargain is that the extra memory is <b>borrowed, not kept</b>. A burst is acceptable while
     /// previews are being made; what is not acceptable is the server sitting at that level afterwards.
     /// <see cref="SettleAsync"/> is what makes that true, and it runs on the transition from working to
-    /// idle - see the note there on why it forces a collection when section 3 of <c>docs/decisions.md</c> forbids
-    /// exactly that.
+    /// idle - see the note there, and ADR 0054, on why it forces a collection and when.
     /// </para>
     /// </remarks>
     internal sealed partial class MediaProcessingHostedService : BackgroundService
@@ -99,14 +97,29 @@ namespace DlnaServer.Host.Indexing
         private static readonly TimeSpan _maxIdleDelay = TimeSpan.FromSeconds(30);
 
         /// <summary>
-        /// Whether a run has done work that has not yet been settled.
+        /// Files processed since the last settle that make the next idle edge settle.
+        /// </summary>
+        internal const int SettleAfterFiles = 50;
+
+        /// <summary>
+        /// Working-set growth over the passes that processed files since the last settle that makes the next idle edge
+        /// settle, whatever the count.
+        /// </summary>
+        internal const long SettleAfterGrowthInBytes = 64 * BytesPerMegabyte;
+
+        /// <summary>
+        /// Files processed since the last settle, across runs that were too small to settle.
         /// </summary>
         /// <remarks>
         /// Only ever touched from the single loop in <c>ExecuteAsync</c>, so it needs no synchronisation.
-        /// Without it an already-idle server would settle on every wake, forcing a compacting collection
-        /// on a process with nothing to give back.
+        /// Without it an already-idle server would settle on every wake, forcing a collection on a process
+        /// with nothing to give back.
         /// </remarks>
-        private bool _hasProcessedSinceSettle;
+        private int _processedSinceSettle;
+
+        // Working-set growth summed over the passes that processed something since the last settle, so a film the
+        // served-bytes cache took or let go while the queue was idle is not counted as what processing borrowed.
+        private long _workingSetGrowthSinceSettle;
 
         /// <summary>
         /// Files that failed recently, and when each may be tried again.
@@ -156,13 +169,17 @@ namespace DlnaServer.Host.Indexing
                 {
                     var processed = 0;
 
+                    // Read before the pass, so the growth it adds includes what its own batch borrowed.
+                    var workingSetBeforePass = Environment.WorkingSet;
+
                     try
                     {
                         processed = await ProcessBatchAsync(stoppingToken);
 
                         if (processed > 0)
                         {
-                            _hasProcessedSinceSettle = true;
+                            _workingSetGrowthSinceSettle += Environment.WorkingSet - workingSetBeforePass;
+                            _processedSinceSettle += processed;
                         }
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
@@ -176,9 +193,9 @@ namespace DlnaServer.Host.Indexing
                     // The transition from working to idle, and the only moment the run is known to be
                     // over. Not after every batch - that would collect 1,020 times over a 25,504-file
                     // library, which is the reference's mistake with extra steps.
-                    if (processed == 0 && emptyPasses == 0 && _hasProcessedSinceSettle)
+                    if (processed == 0 && emptyPasses == 0 && _processedSinceSettle > 0)
                     {
-                        await SettleAsync(stoppingToken);
+                        await SettleIfWorthwhileAsync(stoppingToken);
                     }
 
                     // Back off when there is nothing to do, so an idle server is not waking constantly.
@@ -305,20 +322,49 @@ namespace DlnaServer.Host.Indexing
             }
         }
 
+        private async Task SettleIfWorthwhileAsync(CancellationToken cancellationToken)
+        {
+            var growthBytes = _workingSetGrowthSinceSettle;
+
+            if (IsSettleWorthwhile(_processedSinceSettle, growthBytes))
+            {
+                await SettleAsync(cancellationToken);
+
+                return;
+            }
+
+            // Kept, not reset: a trickle of arrivals adds up until it is worth a settle.
+            LogSettleDeferred(
+                _processedSinceSettle,
+                growthBytes / BytesPerMegabyte,
+                SettleAfterFiles,
+                SettleAfterGrowthInBytes / BytesPerMegabyte);
+        }
+
+        /// <remarks>
+        /// <c>internal</c> so the threshold is asserted directly, as <see cref="ResolveIdleDelay"/> is.
+        /// </remarks>
+        internal static bool IsSettleWorthwhile(int processedSinceSettle, long workingSetGrowthInBytes)
+        {
+            return processedSinceSettle >= SettleAfterFiles
+                || workingSetGrowthInBytes >= SettleAfterGrowthInBytes;
+        }
+
         /// <summary>
         /// Gives back the memory a processing run borrowed, once the run is over.
         /// </summary>
         /// <remarks>
-        /// <b>This forces a collection, and section 3 of <c>docs/decisions.md</c> forbids that.</b> The exception is
-        /// deliberate and narrow. What that rule bans is the reference's shape - a collect on every
+        /// <b>This forces a collection, one of the three section 3 of <c>docs/decisions.md</c> allows (ADR 0054).</b>
+        /// The exception is deliberate and narrow. What that rule bans is the reference's shape - a collect on every
         /// eviction, through an unbounded chain, which is what 727 Gen2 collections in twelve days are.
         /// This runs <b>once per completed run</b>: the edge where the queue drains after real work, so a
-        /// full 25,504-file first pass triggers it once rather than a thousand times.
+        /// full 25,504-file first pass triggers it once rather than a thousand times - and since ADR 0054 only once
+        /// that work was big enough to have borrowed something, see <see cref="IsSettleWorthwhile"/>.
         /// <para>
         /// It exists because the memory a run borrows does not come back on its own. Skia decodes through
         /// the C allocator in chunks below the deployment's mmap threshold, so freeing them returns the
-        /// pages to a glibc arena and no further; the managed side leaves a large object heap the
-        /// collector will not compact unless asked; and every worker's scope has left a pooled SQLite
+        /// pages to a glibc arena and no further; the managed side leaves dead large objects that only a
+        /// full collection returns, compacting or not (ADR 0054); and every worker's scope has left a pooled SQLite
         /// connection holding its page cache. Three different holders, none of which a quiet server
         /// releases, which is why all three steps are here and in this order.
         /// </para>
@@ -329,7 +375,8 @@ namespace DlnaServer.Host.Indexing
         /// </remarks>
         private async Task SettleAsync(CancellationToken cancellationToken)
         {
-            _hasProcessedSinceSettle = false;
+            _processedSinceSettle = 0;
+            _workingSetGrowthSinceSettle = 0;
 
             using var process = Process.GetCurrentProcess();
             var beforeBytes = process.WorkingSet64;
@@ -346,14 +393,21 @@ namespace DlnaServer.Host.Indexing
                 LogSettleFailed(exception);
             }
 
-            // An evicted film has already asked for the same compacting collection. Running a second one
-            // over it would pause the process twice for one heap's worth of garbage.
+            // Evicted media has already asked for the same collection. Running a second one over it would
+            // pause the process twice for one heap's worth of garbage. Not compacting, as the eviction's is not:
+            // a dead large object's region is returned without sliding every live one (ADR 0054).
             if (!ServedFileCache.IsCollectingEvictedMedia)
             {
-                GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
+                var first = GC.GetGCMemoryInfo(GCKind.FullBlocking);
                 GC.WaitForPendingFinalizers();
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
+                var second = GC.GetGCMemoryInfo(GCKind.FullBlocking);
+
+                LogSettleCollected(
+                    first.PauseDurations[0].TotalMilliseconds,
+                    second.PauseDurations[0].TotalMilliseconds,
+                    first.Compacted || second.Compacted);
             }
 
             _ = NativeHeapTrimmer.TryTrim();

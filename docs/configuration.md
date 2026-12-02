@@ -104,8 +104,12 @@ for defaults.
 | `Upload.DestinationFolder` | yes | yes | no | a folder outside every source folder |
 
 A value the validator refuses does **not** take the server down once it is running: the last settings
-that validated stay in use and every read logs why. It does refuse to boot on one, which is what
-`ValidateOnStart` is for.
+that validated stay in use, and the reason is logged once per bad edit, followed by one line when the file
+is valid again. It does refuse to boot on one, which is what `ValidateOnStart` is for.
+
+`appsettings.json` and `appsettings.{Environment}.json` beside the binaries - the logging levels,
+`AllowedHosts` and the connection string - are read once, at startup, and are not watched: an edit to
+either needs a restart. Only `config.json` is watched.
 
 ## ffmpeg is optional, and everything it does goes missing quietly
 

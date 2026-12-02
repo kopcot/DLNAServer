@@ -4,6 +4,7 @@ using DlnaServer.Core.Configuration;
 using DlnaServer.Host.Delivery;
 using DlnaServer.Host.Delivery.Caching;
 using DlnaServer.Host.Delivery.Prefetch;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using DlnaServer.Core.Delivery;
 
@@ -592,10 +593,10 @@ namespace DlnaServer.IntegrationTests
             var path = Path.Combine(_root, "film.mkv");
 
             // A collection still running for an earlier test would swallow this eviction's request.
-            (await WaitUntilAsync(static () => !ServedFileCache.IsCollectingEvictedMedia, TimeSpan.FromSeconds(30)))
-                .Should().BeTrue("because an earlier eviction's collection finishes within seconds");
+            await WaitForNoEvictionCollectionAsync();
 
-            var buffer = StoreFilm(cache, path);
+            // As large as one eviction may be and still force the collection on its own.
+            var buffer = StoreFilm(cache, path, sizeInBytes: (int)ServedFileCache.EvictedBytesPerCollection);
 
             // Act
             cache.Evict(path);
@@ -605,6 +606,211 @@ namespace DlnaServer.IntegrationTests
             isFreed.Should().BeTrue(
                 "because the collection an evicted film triggers must run once the cache has let go of it, "
                 + "and nothing else here forces a full collection");
+        }
+
+        /// <summary>
+        /// Every evicted photo and song forced a full blocking collection of its own, about one a minute through a
+        /// slideshow, for payloads the runtime frees with its next collection anyway.
+        /// </summary>
+        [Test]
+        public async Task Evict_ForPayloadsSmallerThanTheThreshold_ForcesNoCollection()
+        {
+            // Arrange
+            using var cache = CreateCache(fileCache: new FileCacheOptions(), logger: null);
+            await WaitForNoEvictionCollectionAsync();
+
+            // A gen2 now starts the eviction tally afresh, so nothing an earlier test evicted is counted here.
+            GC.Collect();
+            var collectionsBefore = ServedFileCache.EvictionCollections;
+            var paths = new string[10];
+
+            for (var i = 0; i < paths.Length; i++)
+            {
+                paths[i] = Path.Combine(_root, $"photo{i}.jpg");
+                _ = StoreFilm(cache, paths[i], sizeInBytes: BytesPerMegabyte);
+            }
+
+            // Act
+            foreach (var path in paths)
+            {
+                cache.Evict(path);
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(2));
+
+            // Assert
+            ServedFileCache.EvictionCollections.Should().Be(collectionsBefore,
+                "because 10 MB of evicted photos is below the 32 MB that asks for a forced collection");
+        }
+
+        [Test]
+        public async Task Evict_ForAPayloadOfTheThreshold_ForcesOneCollection()
+        {
+            // Arrange
+            using var cache = CreateCache(fileCache: new FileCacheOptions(), logger: null);
+            var path = Path.Combine(_root, "film.mkv");
+            await WaitForNoEvictionCollectionAsync();
+            var collectionsBefore = ServedFileCache.EvictionCollections;
+            _ = StoreFilm(cache, path, sizeInBytes: (int)ServedFileCache.EvictedBytesPerCollection);
+
+            // Act
+            cache.Evict(path);
+            var hasCollected = await WaitUntilAsync(
+                condition: () => ServedFileCache.EvictionCollections > collectionsBefore && !ServedFileCache.IsCollectingEvictedMedia,
+                timeout: TimeSpan.FromSeconds(15));
+
+            // Assert
+            hasCollected.Should().BeTrue("because one evicted film of 32 MB is enough to force the collection");
+            ServedFileCache.EvictionCollections.Should().Be(collectionsBefore + 1,
+                "because one eviction asks for one collection, not one per callback or per retry");
+        }
+
+        /// <summary>
+        /// The request flag was cleared before the one-second wait, so a second film evicted by the same sweep
+        /// asked again and the loop ran a second full blocking collection that found nothing to free.
+        /// </summary>
+        [Test]
+        public async Task Evict_TwoFilmsInOneSweep_ForcesOneCollection()
+        {
+            // Arrange
+            using var cache = CreateCache(fileCache: new FileCacheOptions(), logger: null);
+            var first = Path.Combine(_root, "first.mkv");
+            var second = Path.Combine(_root, "second.mkv");
+            await WaitForNoEvictionCollectionAsync();
+            var collectionsBefore = ServedFileCache.EvictionCollections;
+            _ = StoreFilm(cache, first, sizeInBytes: (int)ServedFileCache.EvictedBytesPerCollection);
+            _ = StoreFilm(cache, second, sizeInBytes: (int)ServedFileCache.EvictedBytesPerCollection);
+
+            // Act
+            cache.Evict(first);
+
+            // Inside the collection's one-second wait, after the first run has started.
+            await Task.Delay(TimeSpan.FromMilliseconds(300));
+            cache.Evict(second);
+            var hasCollected = await WaitUntilAsync(
+                condition: () => ServedFileCache.EvictionCollections > collectionsBefore && !ServedFileCache.IsCollectingEvictedMedia,
+                timeout: TimeSpan.FromSeconds(15));
+
+            // A second run would start straight after the first and wait its own second before collecting.
+            await Task.Delay(TimeSpan.FromSeconds(2));
+
+            // Assert
+            hasCollected.Should().BeTrue("because two evicted films of 32 MB force a collection");
+            ServedFileCache.EvictionCollections.Should().Be(collectionsBefore + 1,
+                "because both films are released by the one collection their sweep waited a second for");
+        }
+
+        /// <summary>
+        /// The in-progress flag is static and was cleared only at the end of the run, so one throw from the
+        /// diagnostics after the collection disabled every later eviction collection and settle in the process.
+        /// </summary>
+        [Test]
+        public async Task Evict_WhenTheCollectionsLogLineThrows_StillEndsTheCollection()
+        {
+            // Arrange
+            using var cache = CreateCache(fileCache: new FileCacheOptions(), logger: new ThrowingLogger(throwOnEventId: 10));
+            var path = Path.Combine(_root, "film.mkv");
+            await WaitForNoEvictionCollectionAsync();
+            var collectionsBefore = ServedFileCache.EvictionCollections;
+            _ = StoreFilm(cache, path, sizeInBytes: (int)ServedFileCache.EvictedBytesPerCollection);
+
+            // Act
+            cache.Evict(path);
+            var hasEnded = await WaitUntilAsync(
+                condition: () => ServedFileCache.EvictionCollections > collectionsBefore && !ServedFileCache.IsCollectingEvictedMedia,
+                timeout: TimeSpan.FromSeconds(15));
+
+            // Assert
+            hasEnded.Should().BeTrue(
+                "because a collection that throws after collecting must still clear the flag every later one waits on");
+        }
+
+        [Test]
+        public async Task Evict_ForcingACollection_DoesNotCompact()
+        {
+            // Arrange
+            using var logs = new RecordingLoggerProvider();
+            using var loggerFactory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Debug));
+            using var cache = CreateCache(fileCache: new FileCacheOptions(), logger: loggerFactory.CreateLogger<ServedFileCache>());
+            var path = Path.Combine(_root, "film.mkv");
+            await WaitForNoEvictionCollectionAsync();
+            _ = StoreFilm(cache, path, sizeInBytes: (int)ServedFileCache.EvictedBytesPerCollection);
+
+            // Act
+            cache.Evict(path);
+            var hasLogged = await WaitUntilAsync(
+                condition: () => logs.Entries.Any(static e => e.EventId.Id == 10),
+                timeout: TimeSpan.FromSeconds(15));
+
+            // Assert
+            hasLogged.Should().BeTrue("because a forced eviction collection logs its pause and whether it compacted");
+            logs.Entries.Single(static e => e.EventId.Id == 10).Message.Should().Contain("compacted False",
+                "because a dead film's region is returned without compacting, which would slide every live film (ADR 0054)");
+        }
+
+        [Test]
+        public void IsCollectionDue_ForSmallPayloads_IsDueOnlyOnceTheyAddUpToTheThreshold()
+        {
+            // Arrange
+            // A gen2 count no real collection has, so the tally starts empty.
+            const int Gen2Count = -10;
+            var dueBefore = 0;
+
+            for (var i = 0; i < 31; i++)
+            {
+                dueBefore += ServedFileCache.IsCollectionDue(evictedBytes: BytesPerMegabyte, gen2Count: Gen2Count) ? 1 : 0;
+            }
+
+            // Act
+            var isDue = ServedFileCache.IsCollectionDue(evictedBytes: BytesPerMegabyte, gen2Count: Gen2Count);
+
+            // Assert
+            dueBefore.Should().Be(0, "because 31 MB evicted is still below the threshold");
+            isDue.Should().BeTrue("because the 32nd megabyte reaches the threshold, however it was made up");
+            ServedFileCache.IsCollectionDue(evictedBytes: BytesPerMegabyte, gen2Count: Gen2Count).Should().BeFalse(
+                "because a collection that is due starts the tally again");
+        }
+
+        [Test]
+        public void IsCollectionDue_AfterAGen2_ForgetsWhatThatCollectionAlreadyFreed()
+        {
+            // Arrange
+            for (var i = 0; i < 31; i++)
+            {
+                _ = ServedFileCache.IsCollectionDue(evictedBytes: BytesPerMegabyte, gen2Count: -20);
+            }
+
+            // Act
+            var isDue = ServedFileCache.IsCollectionDue(evictedBytes: BytesPerMegabyte, gen2Count: -21);
+
+            // Assert
+            isDue.Should().BeFalse(
+                "because a gen2 between the evictions has already freed the 31 MB counted before it");
+        }
+
+        [Test]
+        public async Task IsCollectionDue_CalledConcurrently_IsDueOncePerThresholdReached()
+        {
+            // Arrange
+            const int Gen2Count = -30;
+            _ = ServedFileCache.IsCollectionDue(evictedBytes: 0, gen2Count: Gen2Count);
+            var due = 0;
+
+            // Act
+            await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
+            {
+                for (var i = 0; i < 32; i++)
+                {
+                    if (ServedFileCache.IsCollectionDue(evictedBytes: BytesPerMegabyte, gen2Count: Gen2Count))
+                    {
+                        _ = Interlocked.Increment(ref due);
+                    }
+                }
+            })));
+
+            // Assert
+            due.Should().BeInRange(1, 8,
+                "because 256 MB evicted from eight threads asks for at most one collection per 32 MB, never one per eviction");
         }
 
         [Test]
@@ -642,18 +848,25 @@ namespace DlnaServer.IntegrationTests
                 "because Dispose may be called more than once, and the second call must not reach the disposed store");
         }
 
-        private static ServedFileCache CreateCache(FileCacheOptions fileCache)
+        private static ServedFileCache CreateCache(FileCacheOptions fileCache, ILogger<ServedFileCache>? logger = null)
         {
             var monitor = new StaticOptionsMonitor<DlnaOptions>(new DlnaOptions { FileCache = fileCache });
 
-            return new ServedFileCache(monitor, TimeProvider.System, NullLogger<ServedFileCache>.Instance);
+            return new ServedFileCache(monitor, TimeProvider.System, logger ?? NullLogger<ServedFileCache>.Instance);
+        }
+
+        // A collection still running for an earlier test would swallow this test's eviction request.
+        private static async Task WaitForNoEvictionCollectionAsync()
+        {
+            (await WaitUntilAsync(condition: static () => !ServedFileCache.IsCollectingEvictedMedia, timeout: TimeSpan.FromSeconds(30)))
+                .Should().BeTrue("because an earlier eviction's collection finishes within seconds");
         }
 
         // Not inlined, so no local of the caller's frame keeps the payload reachable.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static WeakReference StoreFilm(ServedFileCache cache, string path)
+        private static WeakReference StoreFilm(ServedFileCache cache, string path, int sizeInBytes)
         {
-            var payload = new byte[4 * BytesPerMegabyte];
+            var payload = new byte[sizeInBytes];
 
             cache.Store(path, CachedContentClass.Media, payload);
 
@@ -695,6 +908,41 @@ namespace DlnaServer.IntegrationTests
             File.WriteAllBytes(path, new byte[sizeInBytes]);
 
             return path;
+        }
+
+        // Throws for one event only, so storing and evicting still log normally and only that line fails.
+        private sealed class ThrowingLogger : ILogger<ServedFileCache>
+        {
+            private readonly int _throwOnEventId;
+
+            public ThrowingLogger(int throwOnEventId)
+            {
+                _throwOnEventId = throwOnEventId;
+            }
+
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull
+            {
+                return null;
+            }
+
+            public bool IsEnabled(LogLevel logLevel)
+            {
+                return true;
+            }
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                if (eventId.Id == _throwOnEventId)
+                {
+                    throw new InvalidOperationException($"Logging event {eventId.Id} failed, as the test asks.");
+                }
+            }
         }
     }
 }

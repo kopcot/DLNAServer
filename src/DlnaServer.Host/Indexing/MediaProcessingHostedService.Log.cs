@@ -80,5 +80,26 @@ namespace DlnaServer.Host.Indexing
             Level = LogLevel.Debug,
             Message = "No media pending; empty pass {EmptyPasses}, next look in {DelaySeconds} s")]
         private partial void LogIdleWait(int emptyPasses, double delaySeconds);
+
+        // Debug beside EventId 8, which already carries the working set either side of the settle.
+        [LoggerMessage(
+            EventId = 11,
+            Level = LogLevel.Debug,
+            Message = "Releasing memory after previews: the two garbage collections paused {FirstPauseMilliseconds:F1} ms "
+                + "and {SecondPauseMilliseconds:F1} ms, compacted {Compacted}")]
+        private partial void LogSettleCollected(double firstPauseMilliseconds, double secondPauseMilliseconds, bool compacted);
+
+        // Information: the settle line is a reading source, so a run that did not settle has to say why it is missing.
+        [LoggerMessage(
+            EventId = 12,
+            Level = LogLevel.Information,
+            Message = "Previews finished; not releasing memory yet: {FilesSinceSettle} file(s) processed and the working set "
+                + "changed by {GrowthMegabytes} MB while processing since memory was last released, below {FilesThreshold} "
+                + "files and {GrowthThresholdMegabytes} MB")]
+        private partial void LogSettleDeferred(
+            int filesSinceSettle,
+            long growthMegabytes,
+            int filesThreshold,
+            long growthThresholdMegabytes);
     }
 }

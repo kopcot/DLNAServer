@@ -24,6 +24,10 @@ namespace DlnaServer.Host.Configuration
         private readonly object _loadGate = new();
         private readonly IDisposable? _changeWatch;
 
+        // The bytes the last Load() read, or null for a missing or unreadable file. Written under _loadGate.
+        private volatile byte[]? _lastReadContent;
+        private volatile bool _isDisposed;
+
         public LastGoodJsonConfigurationProvider(LastGoodJsonConfigurationSource source)
             : base(source)
         {
@@ -63,6 +67,10 @@ namespace DlnaServer.Host.Configuration
 
                 Source.LoadFailed = false;
 
+                // Read before the base class reads, so a write landing in between makes the two differ and the
+                // watcher reads again, rather than the other way round, where the watcher would skip a real edit.
+                _lastReadContent = TryReadContent();
+
                 base.Load();
 
                 var reason = FindLostDataReason();
@@ -87,9 +95,23 @@ namespace DlnaServer.Host.Configuration
 
         protected override void Dispose(bool disposing)
         {
+            _isDisposed = true;
             _changeWatch?.Dispose();
 
+            // See LastGoodJsonConfigurationSource.OwnsFileProvider: the base class leaves its watch running.
+            // Not logged: the host has disposed the logging pipeline by now, so a line here is never written.
+            if (Source.OwnsFileProvider && Source.FileProvider is IDisposable fileProvider)
+            {
+                fileProvider.Dispose();
+            }
+
             base.Dispose(disposing);
+        }
+
+        // The watcher's callback is synchronous; the wait for the file to settle runs as a task, not on a sleeping pool thread.
+        private void OnFileChanged()
+        {
+            _ = ReloadAfterChangeAsync();
         }
 
         /// <summary>
@@ -100,8 +122,20 @@ namespace DlnaServer.Host.Configuration
         /// Nothing may escape: this runs on a file-watcher callback, where an exception is either lost or,
         /// with the polling watcher, thrown on a timer thread. Either way the change token is registered
         /// again, so the next edit is still read.
+        /// <para>
+        /// A file holding exactly the bytes the last <see cref="Load"/> read is not read again. A Settings save
+        /// loads the file itself and the watcher then reported the same write a moment later, so every save was
+        /// read and validated twice; and one editor save raises several events, each of which re-read the file.
+        /// Compared by content rather than by write time and length, which a filesystem with a coarse clock
+        /// can leave equal across a real edit.
+        /// </para>
+        /// <para>
+        /// The check and the read are one step under the load lock. Each event of a save starts its own wait, so
+        /// two can wake together; checked outside the lock, both saw a change and both read the file.
+        /// <c>internal</c> so a test can start two at once.
+        /// </para>
         /// </remarks>
-        private void OnFileChanged()
+        internal async Task ReloadAfterChangeAsync()
         {
             var before = Data;
 
@@ -109,11 +143,27 @@ namespace DlnaServer.Host.Configuration
             {
                 // The base class's debounce: an editor's save is several events, and the first one can arrive
                 // while the file is still being written.
-                Thread.Sleep(Source.ReloadDelay);
+                await Task.Delay(Source.ReloadDelay);
 
-                LogReadingAfterChange(Logger, Source.Path);
+                // Load() takes the same lock again, which a Monitor allows.
+                lock (_loadGate)
+                {
+                    if (_isDisposed)
+                    {
+                        return;
+                    }
 
-                Load();
+                    if (IsUnchangedSinceLastLoad())
+                    {
+                        LogUnchangedAfterChange(Logger, Source.Path);
+
+                        return;
+                    }
+
+                    LogReadingAfterChange(Logger, Source.Path);
+
+                    Load();
+                }
             }
             catch (AggregateException exception)
             {
@@ -143,6 +193,45 @@ namespace DlnaServer.Host.Configuration
             if (!ReferenceEquals(Data, before))
             {
                 LogAppliedAfterChange(Logger, Source.Path);
+            }
+        }
+
+        private bool IsUnchangedSinceLastLoad()
+        {
+            var current = TryReadContent();
+            var last = _lastReadContent;
+
+            return current is not null
+                && last is not null
+                && current.AsSpan().SequenceEqual(last);
+        }
+
+        // Null for a missing or unreadable file, which never counts as unchanged: Load() decides what that means.
+        private byte[]? TryReadContent()
+        {
+            try
+            {
+                var file = Source.FileProvider?.GetFileInfo(Source.Path!);
+
+                if (file is null || !file.Exists || file.PhysicalPath is null)
+                {
+                    return null;
+                }
+
+                // Shared for writing and deleting, so an editor saving on Windows while this reads is not refused.
+                using var stream = new FileStream(
+                    file.PhysicalPath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                var content = new byte[stream.Length];
+                stream.ReadExactly(content);
+
+                return content;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return null;
             }
         }
 

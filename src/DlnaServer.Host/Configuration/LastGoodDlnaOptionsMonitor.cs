@@ -36,6 +36,9 @@ namespace DlnaServer.Host.Configuration
         private DlnaOptions? _lastGood;
         private volatile bool _isCurrentValid = true;
 
+        // The failure last reported, so a cached exception rethrown on every read is logged once.
+        private Exception? _lastLogged;
+
         public LastGoodDlnaOptionsMonitor(
             IOptionsMonitor<DlnaOptions> inner,
             ILogger<LastGoodDlnaOptionsMonitor> logger)
@@ -71,19 +74,36 @@ namespace DlnaServer.Host.Configuration
                 // assignment is atomic - a concurrent reader sees either the previous instance or this
                 // one, never a half-built graph. The options object is treated as immutable by every
                 // consumer, so sharing one instance across threads is what already happens.
-                _lastGood = current;
-                _isCurrentValid = true;
+                // Written only when it changed: this runs on every read from every thread, and an
+                // unconditional store dirtied the shared cache line each time.
+                if (!ReferenceEquals(_lastGood, current))
+                {
+                    _lastGood = current;
+                }
+
+                if (!_isCurrentValid)
+                {
+                    _isCurrentValid = true;
+                    LogValidAgain();
+                }
 
                 return current;
             }
             catch (OptionsValidationException exception) when (_lastGood is not null)
             {
-                // Deliberately not caching the failure or rate-limiting the message. Every read that
-                // would have thrown logs one line, which is loud - and that is the point: the server is
-                // running on settings the operator has since edited, and the noise stops the moment the
-                // file is valid again.
-                LogServingLastGood(string.Join(" ", exception.Failures));
-                _isCurrentValid = false;
+                // Loud once per bad edit, not once per read. The options cache rethrows the SAME instance
+                // until config.json changes, so a new instance is a new edit; logging every read rolled the
+                // log history at several reads per media request and one per database command.
+                if (IsFirstSightOf(exception))
+                {
+                    LogServingLastGood(string.Join(" ", exception.Failures));
+                }
+
+                // Written only when it changes, as on the success path: a failing read repeats on every read too.
+                if (_isCurrentValid)
+                {
+                    _isCurrentValid = false;
+                }
 
                 return _lastGood;
             }
@@ -91,8 +111,15 @@ namespace DlnaServer.Host.Configuration
             {
                 // A value of the wrong type - "DebugMode": "yes" - fails in the binder before validation
                 // runs, and OptionsCache caches that exception exactly as it caches a validation failure.
-                LogServingLastGoodAfterBindingFailure(exception.Message);
-                _isCurrentValid = false;
+                if (IsFirstSightOf(exception))
+                {
+                    LogServingLastGoodAfterBindingFailure(exception.Message);
+                }
+
+                if (_isCurrentValid)
+                {
+                    _isCurrentValid = false;
+                }
 
                 return _lastGood;
             }
@@ -101,6 +128,12 @@ namespace DlnaServer.Host.Configuration
         public IDisposable? OnChange(Action<DlnaOptions, string?> listener)
         {
             return _inner.OnChange(listener);
+        }
+
+        // Exchanged rather than compared and assigned, so two readers racing on the same new failure log it once.
+        private bool IsFirstSightOf(Exception exception)
+        {
+            return !ReferenceEquals(Interlocked.Exchange(ref _lastLogged, exception), exception);
         }
 
         /// <summary>

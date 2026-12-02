@@ -8,6 +8,7 @@ using DlnaServer.Persistence;
 using DlnaServer.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DlnaServer.IntegrationTests
@@ -168,7 +169,8 @@ namespace DlnaServer.IntegrationTests
 
         private static MediaProcessingHostedService CreateService(
             IMediaFileRepository repository,
-            IMediaProcessor processor)
+            IMediaProcessor processor,
+            ILogger<MediaProcessingHostedService>? logger = null)
         {
             var services = new ServiceCollection();
             _ = services.AddSingleton(repository);
@@ -187,7 +189,43 @@ namespace DlnaServer.IntegrationTests
                 new MutableTimeProvider(DateTimeOffset.UnixEpoch),
                 new NoOpServedFileCache(),
                 readySignal,
-                NullLogger<MediaProcessingHostedService>.Instance);
+                logger ?? NullLogger<MediaProcessingHostedService>.Instance);
+        }
+
+        /// <summary>
+        /// One file processed and the queue drained is the trickle-import edge, which no longer settles on its own.
+        /// </summary>
+        [Test]
+        public async Task ExecuteAsync_AfterARunOfOneFile_DefersTheSettle()
+        {
+            // Arrange
+            var repository = new RecordingMediaFileRepository(CreateFile(_healthyPath));
+            var processor = new ThrowingMediaProcessor(_failingPath);
+            using var logs = new RecordingLoggerProvider();
+            using var factory = LoggerFactory.Create(b => b.AddProvider(logs));
+
+            using var service = CreateService(
+                repository: repository,
+                processor: processor,
+                logger: factory.CreateLogger<MediaProcessingHostedService>());
+
+            // Act
+            await service.StartAsync(CancellationToken.None);
+            await repository.PendingRequestedTwice.WaitAsync(_signalTimeout);
+            var deadline = DateTime.UtcNow + _signalTimeout;
+
+            while (!logs.Entries.Any(static e => e.EventId.Id == 12) && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(20);
+            }
+
+            await service.StopAsync(CancellationToken.None);
+
+            // Assert
+            logs.Entries.Should().Contain(static e => e.EventId.Id == 12,
+                "because one file is below both settle thresholds, so the idle edge says it is not settling");
+            logs.Entries.Should().NotContain(static e => e.EventId.Id == 8,
+                "because no forced collection pair is spent on what one preview borrowed");
         }
 
         /// <summary>
@@ -215,6 +253,31 @@ namespace DlnaServer.IntegrationTests
             // Assert
             delay.Should().Be(expected,
                 $"because {emptyPasses} consecutive empty pass(es) must wait {expectedSeconds}s before the next one");
+        }
+
+        /// <summary>
+        /// Every working-to-idle edge settled with two forced full collections, so a download client dropping a
+        /// file every few minutes cost a collection pair per file for memory one preview never borrowed.
+        /// </summary>
+        [TestCase(1, 0L, false)]
+        [TestCase(MediaProcessingHostedService.SettleAfterFiles - 1, 0L, false)]
+        [TestCase(MediaProcessingHostedService.SettleAfterFiles, 0L, true)]
+        [TestCase(1, MediaProcessingHostedService.SettleAfterGrowthInBytes - 1, false)]
+        [TestCase(1, MediaProcessingHostedService.SettleAfterGrowthInBytes, true)]
+        [TestCase(1, -MediaProcessingHostedService.SettleAfterGrowthInBytes, false)]
+        public void IsSettleWorthwhile_SettlesOnlyAfterEnoughFilesOrGrowth(int processedSinceSettle, long growthInBytes, bool expected)
+        {
+            // Arrange
+            var description = $"{processedSinceSettle} file(s) and {growthInBytes} bytes of growth";
+
+            // Act
+            var isWorthwhile = MediaProcessingHostedService.IsSettleWorthwhile(
+                processedSinceSettle: processedSinceSettle,
+                workingSetGrowthInBytes: growthInBytes);
+
+            // Assert
+            isWorthwhile.Should().Be(expected,
+                $"because {description} must {(expected ? string.Empty : "not ")}be worth two forced collections");
         }
 
         /// <summary>

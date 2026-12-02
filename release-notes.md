@@ -32,6 +32,10 @@ Both can also be done from the admin pages: *Allow the next scan to remove them*
 
 **A mistake made editing `config.json` by hand no longer wipes your settings while the server runs.** If the file no longer reads as JSON, or is missing for a moment when the server notices the change, the server keeps the settings it had and says so in the log, instead of dropping back to its defaults - which took your media folders off your televisions until the file was fixed. The Settings page was not affected.
 
+**A `config.json` that fails validation is reported once per edit**, where the same error used to be written to the log every time the server read its settings. The log now also says when the file passes validation again.
+
+**An edit to `appsettings.json` now takes effect at the next restart** - `AllowedHosts` and the logging levels in it among them, where some of it used to apply while the server ran. `config.json`, which the Settings page writes, still applies without one.
+
 **MikroTik: the router's restarts of a crashed server are limited.** The script now limits the router to 5 restarts within 10 minutes, where before it left that limit to the router's undocumented defaults; MikroTik does not document what happens after that. A router set up with the earlier script takes it with a re-import, or with the `/container/set` line in `deploy/docker-compose/3-MikroTik-hAP-be3-Media/README.md`, under *After a crash or a router reboot*; like the rest of the MikroTik setup, it has not been tried on a router yet.
 
 **Each line in `logs/app.log` that belongs to a request now carries that request's id**, a 32-character code in square brackets between the part of the server that wrote the line and the message - the same id `logs/error.log` prints as `TraceId`, so the lines of one request can be found together in both files. Lines from scans and other background work show empty brackets, `[]`. Anything that reads `app.log` by column sees the new field.

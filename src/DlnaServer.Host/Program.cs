@@ -154,6 +154,9 @@ namespace DlnaServer.Host
         internal const string AppLogOutputTemplate =
             "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff} {Level:u3}] [{SourceContext}] [{TraceId}] {Message:lj}{NewLine}{Exception}";
 
+        // The framework's own switch for its default JSON sources, also readable as DOTNET_hostBuilder__reloadConfigOnChange.
+        private const string DefaultSourcesReloadOffArgument = "--hostBuilder:reloadConfigOnChange=false";
+
         // Internal ASP.NET Core 8 names, read by ReleaseHotReloadSubscription.
         private const string HotReloadServiceTypeName = "Microsoft.AspNetCore.Components.Endpoints.HotReloadService";
         private const string ClearCacheEventFieldName = "ClearCacheEvent";
@@ -268,6 +271,23 @@ namespace DlnaServer.Host
             _ = lifetime.ApplicationStopped.Register(() => ReleaseHotReloadSubscription(logger));
         }
 
+        /// <summary>
+        /// The arguments with the framework's watch on <c>appsettings.json</c> and <c>appsettings.{Environment}.json</c>
+        /// switched off.
+        /// </summary>
+        /// <remarks>
+        /// Those two sources watch the content root, the publish folder, with subfolders, so every database write
+        /// and log flush there woke a watcher that then filtered it out - thousands of events in a first fill - for
+        /// files nobody edits at runtime, so an edit to what they hold - <c>AllowedHosts</c>, the logging levels - now
+        /// takes effect at the next restart. <c>config.json</c>
+        /// keeps its own watch, which <see cref="LastGoodJsonConfigurationProvider"/> owns. Put first and written with
+        /// <c>=</c>, so a trailing switch without a value cannot swallow it and an explicit argument still wins.
+        /// </remarks>
+        internal static string[] WithoutDefaultSourceWatches(string[] args)
+        {
+            return [DefaultSourcesReloadOffArgument, .. args];
+        }
+
         // The number the About page shows - the informational version carries the leading zero of MonthDate.
         private static string ProductVersion()
         {
@@ -283,7 +303,7 @@ namespace DlnaServer.Host
             IRestartSignal restartSignal,
             IDatabaseResetSignal databaseResetSignal)
         {
-            var builder = WebApplication.CreateBuilder(args);
+            var builder = WebApplication.CreateBuilder(WithoutDefaultSourceWatches(args));
 
             // Before the configuration provider sees the file: a malformed config.json would otherwise
             // throw while the host is being built, killing the process with a bare parse error.

@@ -6,7 +6,10 @@ using DlnaServer.Admin;
 using DlnaServer.Core.Delivery;
 using DlnaServer.Core.Hosting;
 using DlnaServer.Host;
+using DlnaServer.Host.Configuration;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -109,6 +112,66 @@ namespace DlnaServer.IntegrationTests
             (await IsCollectedWithinAsync(cache, CollectionTimeout)).Should().BeTrue(
                 "because a stopped host must release itself on its own ApplicationStopped, without anyone calling "
                 + "the release by hand, or every restart keeps the previous host and its served-bytes cache");
+        }
+
+        /// <summary>
+        /// The framework's <c>appsettings</c> sources watched the whole publish folder, so every database write and
+        /// log flush there woke a watcher; <c>config.json</c> must keep its own watch.
+        /// </summary>
+        [Test]
+        public async Task BuildApplication_WatchesConfigJsonButNotTheDefaultJsonSources()
+        {
+            // Arrange
+            var arguments = WriteHostConfiguration();
+            var previousLogger = Serilog.Log.Logger;
+            var previousDirectory = Environment.CurrentDirectory;
+            var previousVariables = OverrideEnvironment();
+            Environment.CurrentDirectory = _root;
+
+            try
+            {
+                // Act
+                await using var app = Program.BuildApplication(
+                    args: arguments,
+                    restartSignal: new RestartSignal(),
+                    databaseResetSignal: new DatabaseResetSignal());
+                var providers = ((IConfigurationRoot)app.Configuration).Providers.ToList();
+
+                // Assert
+                providers.OfType<JsonConfigurationProvider>()
+                    .Where(static p => p.Source.Path?.StartsWith("appsettings", StringComparison.OrdinalIgnoreCase) == true)
+                    .Should().NotBeEmpty("because the framework still reads appsettings.json, or the check below proves nothing")
+                    .And.OnlyContain(static p => !p.Source.ReloadOnChange,
+                        "because nothing edits appsettings.json at runtime, and its watch covers the busy publish folder");
+                providers.OfType<LastGoodJsonConfigurationProvider>().Should().ContainSingle(
+                    "because config.json is still read, through the provider that owns its watch");
+            }
+            finally
+            {
+                Environment.CurrentDirectory = previousDirectory;
+                Serilog.Log.Logger = previousLogger;
+
+                foreach (var (name, value) in previousVariables)
+                {
+                    Environment.SetEnvironmentVariable(name, value);
+                }
+            }
+        }
+
+        [Test]
+        public void WithoutDefaultSourceWatches_WithATrailingSwitchMissingItsValue_StillSwitchesTheWatchesOff()
+        {
+            // Arrange
+            var configuration = new ConfigurationBuilder()
+                .AddCommandLine(Program.WithoutDefaultSourceWatches(args: ["--urls"]))
+                .Build();
+
+            // Act
+            var reload = configuration["hostBuilder:reloadConfigOnChange"];
+
+            // Assert
+            reload.Should().Be("false",
+                "because the switch goes first and carries its own value, so no later argument can swallow it");
         }
 
         // Not inlined, so no local of the caller's frame keeps the application reachable.

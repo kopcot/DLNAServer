@@ -149,9 +149,9 @@ namespace DlnaServer.Host.Configuration
         /// the <c>config.json</c> provider's public <see cref="IConfigurationProvider.Load"/> - the overridden one
         /// that keeps the last good values on a failed read - and only that provider: its reload token raises the
         /// root's, which evicts the options cache, while <c>appsettings.json</c> and the environment are left alone,
-        /// so a fault in either cannot report this save as not applied. The watcher's later reload then reads the
-        /// same file again and changes nothing; every <c>OnChange</c> consumer compares values or assigns, so the
-        /// second notification is harmless.
+        /// so a fault in either cannot report this save as not applied. The watcher then sees the file holding the
+        /// bytes this load read and does not read it again, so a save is read and validated once. Were it to
+        /// read again, every <c>OnChange</c> consumer compares values or assigns, so a second notification is harmless.
         /// <para>
         /// A failure here does not fail the save: the file is written and the backup taken, the watcher and the
         /// next start read it again, and reporting "not saved" for a file that was saved would be the lie.

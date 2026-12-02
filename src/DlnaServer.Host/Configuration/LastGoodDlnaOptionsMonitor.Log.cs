@@ -26,5 +26,12 @@ namespace DlnaServer.Host.Configuration
             Message = "config.json holds a value of the wrong type, so the server is still using the last "
                 + "settings that were valid. Fix it and save again: {Reason}")]
         private partial void LogServingLastGoodAfterBindingFailure(string reason);
+
+        // Information: the error above is logged once per bad edit now, so without this nothing says it is over.
+        [LoggerMessage(
+            EventId = 3,
+            Level = LogLevel.Information,
+            Message = "config.json passes validation again, so the server is using it rather than the last good settings")]
+        private partial void LogValidAgain();
     }
 }

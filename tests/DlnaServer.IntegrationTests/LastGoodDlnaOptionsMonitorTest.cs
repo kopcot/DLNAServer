@@ -2,7 +2,7 @@ using DlnaServer.Core.Configuration;
 using DlnaServer.Host.Configuration;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace DlnaServer.IntegrationTests
@@ -25,6 +25,7 @@ namespace DlnaServer.IntegrationTests
         private IConfigurationRoot _configuration = null!;
         private ServiceProvider _services = null!;
         private LastGoodDlnaOptionsMonitor _monitor = null!;
+        private RecordingLoggerProvider _logs = null!;
 
         [SetUp]
         public void SetUp()
@@ -43,16 +44,97 @@ namespace DlnaServer.IntegrationTests
                 .Bind(_configuration.GetSection(DlnaOptions.SectionName))
                 .Validate(static o => o.Server.Port != 0, "Port must not be 0.");
 
+            _logs = new RecordingLoggerProvider();
+            _ = collection.AddLogging(b => b.AddProvider(_logs));
+
             _services = collection.BuildServiceProvider();
             _monitor = new LastGoodDlnaOptionsMonitor(
                 _services.GetRequiredService<IOptionsMonitor<DlnaOptions>>(),
-                NullLogger<LastGoodDlnaOptionsMonitor>.Instance);
+                _services.GetRequiredService<ILogger<LastGoodDlnaOptionsMonitor>>());
         }
 
         [TearDown]
         public void TearDown()
         {
             _services.Dispose();
+            _logs.Dispose();
+        }
+
+        /// <summary>
+        /// The options cache rethrows the same exception on every read until the file changes, and every read
+        /// logged an Error - several per media request and one per database command, enough to roll the log history.
+        /// </summary>
+        [Test]
+        public void CurrentValue_ReadManyTimesAfterOneBadEdit_LogsTheFailureOnce()
+        {
+            // Arrange
+            _ = _monitor.CurrentValue;
+            Edit(key: PortKey, value: "0");
+
+            // Act
+            for (var read = 0; read < 100; read++)
+            {
+                _ = _monitor.CurrentValue;
+            }
+
+            // Assert
+            CountEvents(eventId: 1).Should().Be(1,
+                "because one bad edit is one Error line, however many reads follow it");
+            _monitor.IsCurrentValid.Should().BeFalse(
+                "because readiness still reports the last read, which fell back to the last good settings");
+        }
+
+        [Test]
+        public void CurrentValue_ForASecondBadEdit_LogsItAgain()
+        {
+            // Arrange
+            _ = _monitor.CurrentValue;
+            Edit(key: DebugModeKey, value: "yes");
+            _ = _monitor.CurrentValue;
+            Edit(key: DebugModeKey, value: "maybe");
+
+            // Act
+            _ = _monitor.CurrentValue;
+            _ = _monitor.CurrentValue;
+
+            // Assert
+            CountEvents(eventId: 2).Should().Be(2,
+                "because each edit the binder rejects is a new failure the operator has to hear about once");
+        }
+
+        [Test]
+        public void CurrentValue_OnceTheFileIsFixed_LogsThatItIsValidAgainOnce()
+        {
+            // Arrange
+            _ = _monitor.CurrentValue;
+            Edit(key: PortKey, value: "0");
+            _ = _monitor.CurrentValue;
+            Edit(key: PortKey, value: "26852");
+
+            // Act
+            _ = _monitor.CurrentValue;
+            _ = _monitor.CurrentValue;
+
+            // Assert
+            CountEvents(eventId: 3).Should().Be(1,
+                "because with the failure logged only once, the recovery has to be said once too");
+            _monitor.IsCurrentValid.Should().BeTrue(
+                "because a good reload must flip readiness back");
+        }
+
+        [Test]
+        public async Task CurrentValue_ReadConcurrentlyAfterOneBadEdit_LogsTheFailureOnce()
+        {
+            // Arrange
+            _ = _monitor.CurrentValue;
+            Edit(key: PortKey, value: "0");
+
+            // Act
+            await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(ReadRepeatedly)));
+
+            // Assert
+            CountEvents(eventId: 1).Should().Be(1,
+                "because readers racing on the same new failure must not each report it");
         }
 
         /// <summary>
@@ -126,6 +208,19 @@ namespace DlnaServer.IntegrationTests
             // Assert
             read.Should().Throw<InvalidOperationException>(
                 "because with nothing valid to fall back to, startup has to fail rather than run on defaults");
+        }
+
+        private void ReadRepeatedly()
+        {
+            for (var read = 0; read < 500; read++)
+            {
+                _ = _monitor.CurrentValue;
+            }
+        }
+
+        private int CountEvents(int eventId)
+        {
+            return _logs.Entries.Count(e => e.EventId.Id == eventId);
         }
 
         private void Edit(string key, string value)

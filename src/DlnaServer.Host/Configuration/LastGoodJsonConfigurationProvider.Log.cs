@@ -32,5 +32,12 @@ namespace DlnaServer.Host.Configuration
             Message = "'{ConfigurationPath}' changed on disc but could not be read; the server keeps the "
                 + "settings it last read. Fix the file or its permissions and save it again")]
         private static partial void LogReadFailedAfterChange(ILogger logger, string? configurationPath, Exception exception);
+
+        // Debug: the common case after every Settings save, which has already loaded the file and logged that.
+        [LoggerMessage(
+            EventId = 5,
+            Level = LogLevel.Debug,
+            Message = "'{ConfigurationPath}' changed on disc but holds what was last read; not reading it again")]
+        private static partial void LogUnchangedAfterChange(ILogger logger, string? configurationPath);
     }
 }
