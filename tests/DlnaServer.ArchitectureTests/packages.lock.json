@@ -10,12 +10,12 @@
       },
       "Microsoft.NET.Test.Sdk": {
         "type": "Direct",
-        "requested": "[18.12.0, )",
-        "resolved": "18.12.0",
-        "contentHash": "MdVkskM2ZCKSlNts5DIbz9MZidX7SwcXKBoBqY4XT91b30hAwC8PkjWbdGKRak6BKAD1BQqaZnh/SD0AJGoDCQ==",
+        "requested": "[18.12.1, )",
+        "resolved": "18.12.1",
+        "contentHash": "FEa+0F6L7tnsfPriTXNewdOZGVw3wapniu5vv8eKqbJT/OuRjdx5YvK+lsXmqx2crG1TOwGWkK/7LtZb89t0tw==",
         "dependencies": {
-          "Microsoft.CodeCoverage": "18.12.0",
-          "Microsoft.TestPlatform.TestHost": "18.12.0"
+          "Microsoft.CodeCoverage": "18.12.1",
+          "Microsoft.TestPlatform.TestHost": "18.12.1"
         }
       },
       "NetArchTest.Rules": {
@@ -61,8 +61,8 @@
       },
       "Microsoft.CodeCoverage": {
         "type": "Transitive",
-        "resolved": "18.12.0",
-        "contentHash": "OhOPSaCAQhBJgXF1OrX0uK3eTkwZ1XnM44iGLZplYgKrmgKzQUdv9xtGGaE568RuQ738TlrTJ3pm9aWL5FH7iw=="
+        "resolved": "18.12.1",
+        "contentHash": "YJgMKy6H8zMREx6Nii5SNV3nbrdYbh6q3Q1C2Vf4HG+XvjAjr1eN1I1de5s6PqHyfpOTHyPRzSoqbXQJjteuOA=="
       },
       "Microsoft.Data.Sqlite.Core": {
         "type": "Transitive",
@@ -277,15 +277,15 @@
       },
       "Microsoft.TestPlatform.ObjectModel": {
         "type": "Transitive",
-        "resolved": "18.12.0",
-        "contentHash": "ilT2o4v/c1joLgsfzS4dYQ71bWAy/RsA6fBY7f5OEUpUsUhwIzoliGeXdS3yctWuy4NZyuSVlO7dPX4ed7R06A=="
+        "resolved": "18.12.1",
+        "contentHash": "zC7MEDdL3+5TJYz/oUz0yResq/rUM48Y4GEGBFoIdgiN7oAD7OuXjBpqC4CAtFKjkFpxnwpV+cH74KaoNEEz/w=="
       },
       "Microsoft.TestPlatform.TestHost": {
         "type": "Transitive",
-        "resolved": "18.12.0",
-        "contentHash": "WTT912JUqmFa2BkCeXPkMCUpbYOqsbeRfRJdhaIQROx49iokgnGPAlKvXmHWKC9nJwWrHwSQfR+k+Qn7NCxfzw==",
+        "resolved": "18.12.1",
+        "contentHash": "DseGRfQFK8/bqlgLJzEJm2WB012KLH/CvP0EPFJO23tJB5cTk90AqKgjT1aVkQVC2o/qz3hRUek3DkVUbRd7vA==",
         "dependencies": {
-          "Microsoft.TestPlatform.ObjectModel": "18.12.0"
+          "Microsoft.TestPlatform.ObjectModel": "18.12.1"
         }
       },
       "Mono.Cecil": {
@@ -452,7 +452,7 @@
       "dlnaserver.admin": {
         "type": "Project",
         "dependencies": {
-          "DlnaServer.Core": "[1.1.1201, )",
+          "DlnaServer.Core": "[1.1.1202, )",
           "DlnaServer.Persistence": "[1.1.1201, )"
         }
       },
@@ -463,9 +463,9 @@
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
-          "DlnaServer.Admin": "[2.0.1201, )",
-          "DlnaServer.Core": "[1.1.1201, )",
-          "DlnaServer.Media": "[1.1.1114, )",
+          "DlnaServer.Admin": "[2.0.1202, )",
+          "DlnaServer.Core": "[1.1.1202, )",
+          "DlnaServer.Media": "[1.1.1202, )",
           "DlnaServer.Persistence": "[1.1.1201, )",
           "DlnaServer.Upnp": "[1.1.1201, )",
           "Microsoft.Extensions.Caching.Memory": "[10.0.15, )",
@@ -477,7 +477,7 @@
       "dlnaserver.media": {
         "type": "Project",
         "dependencies": {
-          "DlnaServer.Core": "[1.1.1201, )",
+          "DlnaServer.Core": "[1.1.1202, )",
           "MetadataExtractor": "[2.9.3, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )",
@@ -490,7 +490,7 @@
       "dlnaserver.persistence": {
         "type": "Project",
         "dependencies": {
-          "DlnaServer.Core": "[1.1.1201, )",
+          "DlnaServer.Core": "[1.1.1202, )",
           "Microsoft.EntityFrameworkCore.Sqlite": "[9.0.23, )",
           "SQLitePCLRaw.lib.e_sqlite3": "[3.53.3, )"
         }
@@ -498,7 +498,7 @@
       "dlnaserver.upnp": {
         "type": "Project",
         "dependencies": {
-          "DlnaServer.Core": "[1.1.1201, )",
+          "DlnaServer.Core": "[1.1.1202, )",
           "SoapCore": "[1.2.1.18, )"
         }
       },
