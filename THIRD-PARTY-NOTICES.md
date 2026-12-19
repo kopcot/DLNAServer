@@ -25,6 +25,7 @@ these packages and, for SkiaSharp and SQLite, their native libraries.
 | SoapCore | 1.2.1.18 | MIT |
 | SQLitePCLRaw.lib.e_sqlite3 | 3.53.3 | Public domain (SQLite), declared as a licence file in the package rather than an SPDX expression |
 | System.Security.Cryptography.Xml | 8.0.5 | MIT |
+| System.Text.Json | 10.0.16 | MIT |
 | Xabe.FFmpeg | 6.0.2 | Custom, by URL - see below |
 | Xabe.FFmpeg.Downloader | 6.0.2 | Custom, by URL - see below |
 

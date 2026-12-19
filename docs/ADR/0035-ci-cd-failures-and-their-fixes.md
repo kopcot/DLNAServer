@@ -26,7 +26,7 @@ The durable rules these failures produced, each recorded where it lives:
 | The runtime image runs `apt-get upgrade`, and that layer is never cached | 12, 14 | `Dockerfile`, `docker.yml` |
 | Release tags are made by `tag-release.yml`, on the pushed head | 13, 19 | [0032](0032-release-tags-created-by-tag-release.md) |
 | After any package change, `dotnet restore DlnaServer.sln --force-evaluate` and commit every lock file it rewrites | 15 | [development.md](../development.md) |
-| A transitive advisory is fixed by pinning the package by hand, never by merging a Dependabot pin across a major version | 16, 17 | [development.md](../development.md), "The two hard rules" |
+| A transitive advisory is fixed by pinning the package by hand, never by merging a Dependabot pin across a major version | 16, 17, 24 | [development.md](../development.md), "The two hard rules" |
 | Every SHA-pinned action carries its exact `# vX.Y.Z` comment | 18 | the workflows themselves |
 | The base images are named by tag, never by digest, so a .NET runtime patch reaches the next build without a commit | 21 | [0037](0037-base-images-by-tag-not-digest.md) |
 
@@ -256,7 +256,16 @@ Each is recorded in [decisions.md](../decisions.md) section 7, *CI and release t
 - **Fix:** 2026-11-28 - the patch half of #55 (EF Core 9.0.23, Microsoft.NET.Test.Sdk 18.12.0) applied by hand, and `.github/dependabot.yml` ignores `version-update:semver-major` for `Microsoft.Extensions.*`, `System.*` and `Microsoft.EntityFrameworkCore*` (EF Core 10 needs net10 as well). #52, #55 and #56 are left to the maintainer to close. **The ignore rules did not hold.** PR #66, opened six minutes after them on top of that commit, "updated" `Serilog.AspNetCore` 10.0.0 -> 11.0.0, which no rule covered, and "pinned" both abstractions at 11.0.0 as its peers: on `net8.0` Serilog.AspNetCore 11 resolves its `netstandard2.0` group, which pulls `Serilog.Extensions.Hosting` 11.0.0 and with it the 11.x `Microsoft.Extensions.*` line. #66 and #65 (the SkiaSharp pair) each refreshed only the lock files of the projects referencing the package directly; all three of #64, #65 and #66 were merged with `Build and test` and `Container build` red - `main` has no required status checks - and `main` failed restore on NU1004 at `62b8fef` and `61363af`, entry 15's mechanism hiding this entry's error behind it. #64's own lock refresh was complete; its head `3774216` failed only because it sat on the broken `main`. The three were moved back to 10.0.14 and 10.0.0 by hand, #64's Selenium 4.53.0 and #65's SkiaSharp pair 4.157.0 kept, every lock file regenerated with `--force-evaluate`, and `.github/dependabot.yml` ignores `version-update:semver-major` for `Serilog.AspNetCore` as well.
 - **Prevent / detect:** the ignore rules, `Serilog.AspNetCore` included - an ignored package can still arrive as the pinned peer of one that is not, so a package whose major follows the .NET major needs its own rule. Moving to a new .NET is a deliberate change, as entry 3 says for the base images. The `.NET` build is the detector, and it detected #64-#66 at pull-request time: a Dependabot pull request with a red build is not merged.
 
-## Run index - 88 failed runs
+### 24. NU1903 and Trivy HIGH on `System.Text.Json` 10.0.0, through Serilog
+
+- **Workflow / job:** `Full test suite` -> `Vulnerability audit / NuGet advisories`, `Build and test (ubuntu-latest / windows-latest)` and `Container / Container build` (Trivy); the `.NET` `Build and test` and `Docker` `Container build` of every pull request opened after it
+- **Runs:** first 2026-12-10, the nightly run 48605827272, then every nightly to 2026-12-19: 48852592238, 49004864110, 49137130540, 49358554391, 49663571261, 49812602742, 50017150872, 50262278831, 50467278773. Pull requests of 2026-12-15: 49601722651 (#74), 49601743407 (#75), 49602358673 / 49602358926 (#76), 49602792026 / 49602792077 (#77). #78 and #79 failed first on entry 15's NU1004 and are listed there. No source change triggered it: a new advisory against an unchanged package, as in entry 17.
+- **Error:** `src/DlnaServer.Host/DlnaServer.Host.csproj : error NU1903: Package 'System.Text.Json' 10.0.0 has a known high severity vulnerability`, GHSA-jhxf-6qff-p2jg and GHSA-mr7c-36pq-2g89 (CVE-2026-128145, CVE-2026-136570); Trivy reports both as HIGH on `app/DlnaServer.Host.deps.json`
+- **Root cause:** `System.Text.Json` arrives as `Serilog.AspNetCore` 10.0.0 -> `Serilog.Settings.Configuration` 10.0.0 -> `Microsoft.Extensions.DependencyModel` 10.0.0 -> `System.Text.Json` 10.0.0. Versions 10.0.0 to 10.0.15 carry both advisories; 10.0.16 fixes them. `-warnaserror` replays the restore warning as a build error, `dotnet list package --vulnerable` exits 1, and the published `deps.json` names the package, so Trivy sees it in the image.
+- **Fix:** the commit *Pin System.Text.Json to 10.0.16 to clear two high advisories, and bump the Host to 2.2.1219 so the fixed image is released* (2026-12-19) - `System.Text.Json` 10.0.16 pinned in `Directory.Packages.props` through central transitive pinning, as entry 17 pinned `System.Security.Cryptography.Xml`; every lock file regenerated with `--force-evaluate`. Persistence and the projects above it moved from the 9.0.23 that EF Core resolved to 10.0.16 too, with `System.IO.Pipelines` and `System.Text.Encodings.Web` following; the 10.0.16 package carries a `net8.0` asset. The NuGet half of #76-#79 was applied by hand in the commits after it, with every lock file regenerated.
+- **Prevent / detect:** `vulnerability-audit.yml` in the nightly saw it first, as in entry 17. Fix by pinning the transitive package, never by suppressing NU1903 or ignoring the finding in Trivy.
+
+## Run index - 104 failed runs
 
 | Entry | Runs |
 | --- | --- |
@@ -279,5 +288,6 @@ Each is recorded in [decisions.md](../decisions.md) section 7, *CI and release t
 | 21 | 41813144859, 42008531399, 42201125787, 42359966301, 42468555375, 42603452612 |
 | 22 | 46138930847, 46183061900, 46183061871, 46183480259, 46186691995 |
 | 23 | 45448965833, 45449153235, 46183687580, 46183730447, 46187265300, 46187538021, 46190973904, 46190973907, 46191130999, 46191131004, 46191228583, 46191228641, 46191633659, 46191633690, 46191973683, 46191973692, 46193985777, 46193985778 |
+| 24 | 48605827272, 48852592238, 49004864110, 49137130540, 49358554391, 49663571261, 49812602742, 50017150872, 50262278831, 50467278773, 49601722651, 49601743407, 49602358673, 49602358926, 49602792026, 49602792077 |
 
 Entries 11, 19 and 20 have no failed run. Run 35789559743 failed on two causes and is counted under both 3 and 7.

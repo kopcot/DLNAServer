@@ -34,6 +34,13 @@
       carries most of the same advisories, so moving forward is not the fix.
     -->
     <PackageVersion Include="System.Security.Cryptography.Xml" Version="8.0.5" />
+    <!--
+      Not referenced by anything here either. It arrives transitively as
+      Serilog.AspNetCore -> Serilog.Settings.Configuration -> Microsoft.Extensions.DependencyModel ->
+      System.Text.Json, and the version that chain resolves (10.0.0) carries the High-severity advisories
+      GHSA-jhxf-6qff-p2jg and GHSA-mr7c-36pq-2g89, fixed in 10.0.16. Pinned the same way as the package above.
+    -->
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
     <PackageVersion Include="Xabe.FFmpeg" Version="6.0.2" />
     <PackageVersion Include="Xabe.FFmpeg.Downloader" Version="6.0.2" />
   </ItemGroup>

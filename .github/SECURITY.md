@@ -8,8 +8,8 @@ its own and is bumped only when it changes.
 
 | Version | Supported |
 | ------- | --------- |
-| `2.1.x` | yes       |
-| `< 2.1` | no        |
+| `2.2.x` | yes       |
+| `< 2.2` | no        |
 
 ## Verifying a release
 
