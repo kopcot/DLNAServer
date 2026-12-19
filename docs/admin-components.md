@@ -1,6 +1,6 @@
 # Admin UI components - what exists and where it is used
 
-**Last refreshed: 2026-12-02**, a second time, by reading `Pages/Preview.razor`, `Shared/SubtitleEditor.razor`, `Pages/Dashboard.razor`, `Pages/Library.razor` and `Pages/SearchFolders.razor` for the B5 review's fixes (history section 6zzg) - no parameter, selector or table row changed: Preview now draws `SubtitleEditor` only once the circuit attaches, not in the prerender, and the Dashboard and Library inject `ITechnicalTooltips` to follow the tooltip period. Earlier the same day by reading `src/DlnaServer.Admin/Shared/MediaTile.razor`, `Pages/SearchFiles.razor`, `Pages/SearchFolders.razor`, `Pages/Preview.razor`, `Shared/SubtitleEditor.razor`, `Pages/Settings.razor` and `tests/DlnaServer.UiTests` for perf batch B5 (history section 6zzf) - no parameter, markup or selector the tables name changed: the search boxes keep `input#name` and now bind on change, `MediaTile` keeps **File** and **Href** and skips a draw when neither changed, and two non-visual helpers were added below. Before it, 2026-12-01, by reading `src/DlnaServer.Admin/Pages/Settings.razor` for the *Compatibility* panel's new `CheckField`, *Answer folder listings with less memory* (history section 6zzb) - no table changes: the panel, its components and the selectors the UI tests use are as they were. Before it, 2026-11-29, by reading `src/DlnaServer.Admin/Pages/Settings.razor` and `tests/DlnaServer.UiTests/SettingsPagesTest.cs` for the Settings save result (history section 6zs). The full re-read before it was 2026-11-28, for the removal breaker's Maintenance panel (section 6zh) and its review fixes (section 6zi).
+**Last refreshed: 2026-12-19**, a full re-read of every `Pages/*.razor`, every `Shared/*.razor`, the non-visual helpers, `App.razor`, `Routes.razor`, `wwwroot/admin.css` and the selectors in `tests/DlnaServer.UiTests`, against `4343718` (perf batch B6; no admin or UI-test file has changed since perf B5, `0f10143`). Corrected: the breadcrumbs are a `p.crumbs`, not a `nav`, and Preview draws them too; Photo's one image carries `.photopage` itself; Search files has eight `select`s, not nine; About's *Assemblies* panel, Library's *This folder* panel and Preview's full panel list were missing; `FolderList` and `FileList` root markup now says what wraps the list; `Copyright` added to the non-visual helpers; and the error boundary's text, which `AdminPagesTest` asserts is absent, added to the UI-test hooks. The full re-read before it was 2026-11-28, for the removal breaker's Maintenance panel (section 6zh) and its review fixes (section 6zi); the partial re-reads between the two, for perf B5 (sections 6zzf and 6zzg), the *Compatibility* panel (6zzb) and the Settings save result (6zs), changed no row.
 
 **Stale check:** on every read, compare the date above with today. More than 14 days old, or older than
 the newest commit touching `src/DlnaServer.Admin` (`git log -1 --format=%cs -- src/DlnaServer.Admin`) →
@@ -47,10 +47,10 @@ Render mode: **I** = `InteractiveServer` (a SignalR circuit), **S** = static ser
 | Route | File | Mode | Base | `h1` (PageHeader title) | Panel headings | Shared components used |
 |---|---|---|---|---|---|---|
 | `/admin` | `Dashboard` | I | APB | Dashboard | Server; Memory; Recently served files; Library | Notice, PageHeader, Panel, StatGrid, StatTile |
-| `/admin/library`, `/admin/library/{DirectoryId}` | `Library` | I | APB | Library (*Folder not found* for an unknown folder, answering 404) | Folders (c); Files (c); Recently added (c) | CheckField, CollapsiblePanel, FileList, FolderList, Notice, PageHeader, PageNotFound, Panel, ProcessingActions, ShowMore |
+| `/admin/library`, `/admin/library/{DirectoryId}` | `Library` | I | APB | Library (*Folder not found* for an unknown folder, answering 404) | This folder (c, `ProcessingActions`, inside a folder only); Folders (c); Files (c); Recently added (c); an unheaded *Nothing here yet* panel when there are no folders, files or recent files | CheckField, CollapsiblePanel, FileList, FolderList, Notice, PageHeader, PageNotFound, Panel, ProcessingActions, ShowMore |
 | `/admin/library/search/folders` | `SearchFolders` | I | APB | Search folders | (SearchPanel) | FolderList, FormField, PageHeader, SearchPanel |
 | `/admin/library/search/files`, `/admin/library/search` | `SearchFiles` | I | APB | Search files | (SearchPanel) | FieldPair, FileList, FormField, PageHeader, SearchPanel |
-| `/admin/preview/{FileId}`, `/admin/preview/{DirectoryId}/{FileId}` | `Preview` | I | APB | the file's title | Video; Subtitles; facts and actions panels from the components | DataTable, FileTypeEditor, MediaFileFacts, MetaList, MetaRow, Notice, PageHeader, Panel, ProcessingActions, SubtitleEditor |
+| `/admin/preview/{FileId}`, `/admin/preview/{DirectoryId}/{FileId}` | `Preview` | I | APB | the file's title (*Preview* when the file is gone) | the player (unheaded, `Class="player"`); This file (c, `ProcessingActions`); File (`MediaFileFacts`, holding *Change file type* (c) from `FileTypeEditor`); Video; Audio · N track(s); Subtitles; Subtitle files (`SubtitleEditor`); All metadata · N tag(s) | DataTable, FileTypeEditor, MediaFileFacts, MetaList, MetaRow, Notice, PageHeader, Panel, ProcessingActions, SubtitleEditor |
 | `/admin/photo/{FileId}`, `/admin/photo/{DirectoryId}/{FileId}` | `Photo` | S | APB | Photo | - | PageHeader, Panel |
 | `/admin/upload` | `Upload` | S | - | Add files | What was uploaded (after an upload, above the form, with a bad Notice when it was refused); Choose the files | DataTable, FormField, Notice, PageHeader, Panel |
 | `/admin/cache` | `FileCache` | I | APB | Recently served files | (pinned stats); Files in memory (N) | Notice, PageHeader, Panel, Scroller, StatGrid, StatTile |
@@ -58,7 +58,7 @@ Render mode: **I** = `InteractiveServer` (a SignalR circuit), **S** = static ser
 | `/admin/settings/temporary` | `TemporarySettings` | I | - | Temporary settings | Show temporarily hidden folders; Show where each value comes from; Television traffic | Notice, PageHeader, Panel |
 | `/admin/maintenance` | `Maintenance` | I | APB | Maintenance | Look for changes now; Removals held back; Rebuild details and previews; All metadata read from files; Subscriptions; Rebuild from scratch; Server | ConfirmActionPair, DataTable, MetaList, MetaRow, Notice, PageHeader, Panel, Provenance |
 | `/admin/help` | `Help` | S | - | Help | thirteen topic panels, from *What this server is* to *Where things are kept* | PageHeader, Panel |
-| `/admin/about` | `About` | S | - | About | This server; What your televisions are told; Copyright; Getting started | DataTable, MetaList, MetaRow, PageHeader, Panel |
+| `/admin/about` | `About` | S | - | About | This server; What your televisions are told; Assemblies · N loaded; Copyright; Getting started | DataTable, MetaList, MetaRow, PageHeader, Panel |
 | `/admin/{*path}` - every other admin address, malformed ids included | `UnknownAddress` | S | - | Not found (404) | - | PageNotFound |
 
 (c) = a `CollapsiblePanel`; the others are `Panel`s. Page files live in `src/DlnaServer.Admin/Pages/`.
@@ -68,17 +68,17 @@ directly:
 
 | Page | Elements and classes |
 |---|---|
-| Library | `nav.crumbs`, `a.button`, `.divider` |
-| Preview | `video`, `audio`, `img.cover`, `.photo` / `.photozoom` image viewer, `.lightbox.modal[role=dialog]` (`.lightboxbar`, `.lightboxstage`, `.lightboxtitle`, `.zoomlevel`, `.lightboxclose`), `.downloads`, `.tagdump` / `.tagvalue`, `td.num` |
-| Photo | `.photopage`, `nav.crumbs`, one `img` |
-| SearchFiles | `.searchform`, nine `select`s (`select.multi` for the language lists), `.empty` |
+| Library | `p.crumbs`, `a.button`, `.divider` |
+| Preview | `p.crumbs`, `a.button`, `video`, `audio`, `img.cover`, `.photo` / `.photozoom` image viewer, `.lightbox.modal[role=dialog]` (`.lightboxbar`, `.lightboxstage`, `.lightboxtitle`, `.zoomlevel`, `.lightboxclose`), `.downloads`, `details.tagdump` / `.tagvalue`, `td.num` |
+| Photo | `p.crumbs`, one `img.photopage` |
+| SearchFiles | `.searchform`, eight `select`s (`select.multi` for the two language lists), `input[type=date]` and numeric text boxes, `.empty` |
 | SearchFolders | `.searchform` |
 | Settings | three `textarea`s, `.checks` / `.checkrow` / `.verdict` for the folder checks, `.advanced-heading`, `button.primary`, `.savebar` (Save, Discard and the result, stuck to the foot of the screen; `scroll-padding-bottom` keeps a focused field clear of it, and the message is capped at 30vh) |
-| Upload | the one plain `<form method="post" enctype="multipart/form-data">`, radio buttons, `input#files[type=file]`, `.checks`, `.tagdump` |
+| Upload | the one plain `<form method="post" enctype="multipart/form-data">`, `select` (or a hidden `input`) for the source folder, `input#subFolder`, radio buttons, `input#files[type=file]`, `.checks`, `details.tagdump[open]` |
 | FileCache | `Virtualize` over the served paths, `button.danger` |
 | Maintenance | `.paths` |
 | TemporarySettings | two `input[type=number]` minute boxes and the `input#blockHours` hours box, each inside `.actions` |
-| About | `.tagdump` / `.tagvalue` |
+| About | `details.tagdump` / `.tagvalue` (a native fold, because the page is static) |
 
 ## Shared components (`Shared/`, 29)
 
@@ -98,8 +98,8 @@ Files = how many pages and components use it. Required parameters are in **bold*
 | `<Scroller>` | Box that scrolls its own content instead of the page | ChildContent | `div.scroller[tabindex=-1]` | 3 | FileCache, FileList, FolderList |
 | `<CheckField>` | Checkbox with its own text, no heading above it | **Label**, Value, ValueChanged, Hint, Restart, Disabled | `div.field` > `label` > `input[type=checkbox]` | 2 | Library, Settings |
 | `<FieldNotes>` | The hint and restart notes under a control | Hint, Restart | `div.hint`, `.restart` | 2 | CheckField, FormField |
-| `<FileList>` | Grid of thumbnail cards, optionally scrolling | **Files**, DirectoryId, Scrolling, EmptyMessage | `div.tiles` of `MediaTile` | 2 | Library, SearchFiles |
-| `<FolderList>` | Virtualized scrolling list of folder links | **Folders**, ShowPath, EmptyMessage | `ul.folders` (`.paths` when ShowPath) | 2 | Library, SearchFolders |
+| `<FileList>` | Grid of thumbnail cards, optionally scrolling | **Files**, DirectoryId, Scrolling, EmptyMessage | `div.tiles` of `MediaTile`, in a `Scroller` when Scrolling; with no files, EmptyMessage in a `Panel` (nothing when it is unset) | 2 | Library, SearchFiles |
+| `<FolderList>` | Virtualized scrolling list of folder links | **Folders**, ShowPath, EmptyMessage | `Scroller` > `ul.folders` of `Virtualize`d rows, a `div.muted.paths` under each name when ShowPath | 2 | Library, SearchFolders |
 | `<MediaFileFacts>` | The facts about one media file - kind, size, duration, streams | **File**, Compact, Heading, Actions | `div.muted.facts` / a Panel | 2 | Preview, MediaTile |
 | `<ProcessingActions>` | Bulk discard/restore actions over one file or a folder tree, shut by default | **Scope**, Heading, ChildContent, OnCompleted | CollapsiblePanel > `.actions` | 2 | Library, Preview |
 | `<SearchPanel>` | Pinned collapsible filter box with Search, Reset and the result count | **Filters**, Summary, HasSearched, IsRunning, ResultCount, Limit, OnSearch, OnReset | CollapsiblePanel > `.actions` > `button.primary` | 2 | SearchFiles, SearchFolders |
@@ -129,6 +129,7 @@ Files = how many pages and components use it. Required parameters are in **bold*
 | `IAdminUrls` / `AdminUrls` | `Routing/` | Every admin link a page builds - library folder, preview, photo, the media file, its subtitles, a thumbnail |
 | `IMediaFormatter` / `MediaFormatter` | `Formatting/` | Sizes, durations, bitrates, numbers, times, dates and the media kind as the pages print them |
 | `BrowserPlayback` | `Playback/BrowserPlayback.cs` | Whether a browser can be expected to present a file, judged by its container - decides the Preview page's player |
+| `Copyright` | `Copyright.cs` | The copyright line, in one place - the sidebar foot in `MainLayout` and the *Copyright* panel on About |
 | `ExtensionMap`, `SubtitleTypeMap` (+ row types) | `Configuration/` | The editable rows behind the two map editors on Settings |
 
 ## What the UI tests hold on to
@@ -153,6 +154,7 @@ and structure, never on a styling class, so a reskin is free to change classes -
 | *Show temporarily hidden folders* panel: *Show now* / *Hide now* | TemporarySettings | `SettingsPagesTest` |
 | *Television traffic* panel: *Block* → *Unblock now*, and a `p` starting *Blocked until* while blocked | TemporarySettings | `SettingsPagesTest` |
 | "Uploading is switched off" in `main` and no `input[type='file']` while uploads are off | Upload | `UploadPageTest` |
+| The page source does not contain *Something went wrong on this page* - the error boundary's text; reworded, that check passes vacuously | `MainLayout` (`ErrorBoundary`) | `AdminPagesTest` |
 | No error in the browser console; an interactive page logs `blazor.web.js`'s *WebSocket connected* once its circuit attaches | every page; `App.razor` loads `blazor.web.js` | every fixture's tear-down; `AdminPagesTest`, `LibraryPagesTest` and the Settings save in `SettingsPagesTest` wait for the circuit |
 
 ## The stylesheet
