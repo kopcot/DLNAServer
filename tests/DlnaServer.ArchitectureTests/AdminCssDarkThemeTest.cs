@@ -31,6 +31,26 @@ namespace DlnaServer.ArchitectureTests
                 "because choosing Dark from the menu must look exactly like a device that prefers dark");
         }
 
+        /// <remarks>
+        /// Any further rule under <c>prefers-color-scheme: dark</c> would have to remember to step aside for
+        /// a chosen Light, and nothing would catch one that did not: the device's dark would leak into the
+        /// Light the browser chose. A dark-only difference belongs in a token, held in both dark blocks.
+        /// </remarks>
+        [Test]
+        public void PrefersColorScheme_AppearsOnlyAroundTheDeviceDarkBlock()
+        {
+            // Arrange
+            var css = File.ReadAllText(StylesheetPath());
+
+            // Act
+            var count = css.Split("prefers-color-scheme").Length - 1;
+
+            // Assert
+            count.Should().Be(1,
+                "because the only media query on the device's setting is the one around the device-dark token "
+                + "block, which yields to a chosen Light; a second one would show dark on a browser that chose Light");
+        }
+
         private static List<string> Declarations(string css, string selector)
         {
             var start = css.IndexOf(selector, StringComparison.Ordinal);

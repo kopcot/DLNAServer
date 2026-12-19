@@ -1,3 +1,4 @@
+using DlnaServer.Host.Diagnostics;
 using DlnaServer.Host.Gena;
 using Microsoft.AspNetCore.Mvc;
 using DlnaServer.Core.Gena;
@@ -58,7 +59,7 @@ namespace DlnaServer.Host.Controllers
 
             if (hasSid && (hasCallback || hasNotificationType))
             {
-                LogIncompatibleHeaders(serviceId);
+                LogIncompatibleHeaders(LogText.Untrusted(serviceId));
                 return BadRequest();
             }
 
@@ -67,7 +68,7 @@ namespace DlnaServer.Host.Controllers
             if (hasNotificationType
                 && !string.Equals(notificationType, GenaHeaders.EventNotificationType, StringComparison.OrdinalIgnoreCase))
             {
-                LogUnsupportedNotificationType(notificationType);
+                LogUnsupportedNotificationType(LogText.Untrusted(notificationType));
                 return StatusCode(StatusCodes.Status412PreconditionFailed);
             }
 
@@ -87,23 +88,23 @@ namespace DlnaServer.Host.Controllers
             if (!string.IsNullOrWhiteSpace(Request.Headers[GenaHeaders.Callback].ToString())
                 || !string.IsNullOrWhiteSpace(Request.Headers[GenaHeaders.NotificationType].ToString()))
             {
-                LogIncompatibleHeaders(serviceId);
+                LogIncompatibleHeaders(LogText.Untrusted(serviceId));
                 return BadRequest();
             }
 
             if (string.IsNullOrWhiteSpace(sid))
             {
-                LogMissingSubscriptionId(serviceId);
+                LogMissingSubscriptionId(LogText.Untrusted(serviceId));
                 return StatusCode(StatusCodes.Status412PreconditionFailed);
             }
 
             if (!_subscriptions.Remove(sid))
             {
-                LogUnknownSubscription(sid);
+                LogUnknownSubscription(LogText.Untrusted(sid));
                 return StatusCode(StatusCodes.Status412PreconditionFailed);
             }
 
-            LogUnsubscribed(sid, serviceId, _subscriptions.Count);
+            LogUnsubscribed(sid, LogText.Untrusted(serviceId), _subscriptions.Count);
 
             return EmptySuccess();
         }
@@ -114,7 +115,7 @@ namespace DlnaServer.Host.Controllers
 
             if (callbackUrls.Count == 0)
             {
-                LogUnusableCallback(callbackHeader);
+                LogUnusableCallback(LogText.Untrusted(callbackHeader));
                 return StatusCode(StatusCodes.Status412PreconditionFailed);
             }
 
@@ -123,11 +124,11 @@ namespace DlnaServer.Host.Controllers
 
             if (subscription is null)
             {
-                LogStoreFull(serviceId, subscriber);
+                LogStoreFull(LogText.Untrusted(serviceId), subscriber);
                 return StatusCode(StatusCodes.Status503ServiceUnavailable);
             }
 
-            LogSubscribed(subscription.Sid, serviceId, callbackUrls[0], granted, _subscriptions.Count);
+            LogSubscribed(subscription.Sid, LogText.Untrusted(serviceId), callbackUrls[0], granted, _subscriptions.Count);
 
             return SubscriptionAccepted(subscription);
         }
@@ -138,11 +139,11 @@ namespace DlnaServer.Host.Controllers
 
             if (subscription is null)
             {
-                LogUnknownSubscription(sid);
+                LogUnknownSubscription(LogText.Untrusted(sid));
                 return StatusCode(StatusCodes.Status412PreconditionFailed);
             }
 
-            LogRenewed(sid, subscription.ServiceId, granted);
+            LogRenewed(sid, LogText.Untrusted(subscription.ServiceId), granted);
 
             return SubscriptionAccepted(subscription);
         }

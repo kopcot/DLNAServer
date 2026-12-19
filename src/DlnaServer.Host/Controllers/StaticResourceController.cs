@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using CommunityToolkit.HighPerformance;
 using DlnaServer.Host.Delivery;
 using DlnaServer.Host.Delivery.Caching;
+using DlnaServer.Host.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.StaticFiles;
 using DlnaServer.Core.Delivery;
@@ -152,7 +153,7 @@ namespace DlnaServer.Host.Controllers
 
             if (loaded.IsMissing || !System.IO.File.Exists(path))
             {
-                LogResourceNotFound(fileName);
+                LogResourceNotFound(LogText.Untrusted(fileName));
                 return NotFound();
             }
 
@@ -173,7 +174,7 @@ namespace DlnaServer.Host.Controllers
         {
             if (string.IsNullOrWhiteSpace(fileName))
             {
-                LogResourceNotFound(fileName);
+                LogResourceNotFound(LogText.Untrusted(fileName));
                 return null;
             }
 
@@ -181,7 +182,7 @@ namespace DlnaServer.Host.Controllers
 
             if (string.IsNullOrEmpty(safeName))
             {
-                LogResourceNotFound(fileName);
+                LogResourceNotFound(LogText.Untrusted(fileName));
                 return null;
             }
 
@@ -193,7 +194,7 @@ namespace DlnaServer.Host.Controllers
 
             if (!candidate.StartsWith(root, StringComparison.Ordinal))
             {
-                LogResourceNameRefused(fileName);
+                LogResourceNameRefused(LogText.Untrusted(fileName));
                 return null;
             }
 

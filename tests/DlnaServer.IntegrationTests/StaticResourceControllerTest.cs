@@ -130,6 +130,29 @@ namespace DlnaServer.IntegrationTests
         }
 
         [Test]
+        public async Task GetIcon_ForANameWithALineBreak_LogsItOnOneLine()
+        {
+            // Arrange
+            using var logs = new RecordingLoggerProvider();
+            using var factory = LoggerFactory.Create(b => b.AddProvider(logs));
+            using var cache = CreateCache(isEnabled: true);
+            var controller = CreateController(cache, factory.CreateLogger<StaticResourceController>());
+
+            // Act
+            var result = await controller.GetIcon(
+                fileName: "missing\r\n[WRN] forged.png",
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            result.Should().BeOfType<NotFoundResult>(
+                "because no icon carries that name");
+            logs.Entries.Should().ContainSingle(
+                    "because a missing icon leaves its one not-found line")
+                .Which.Message.Should().Contain(@"missing\u000D\u000A[WRN] forged.png",
+                    "because a decoded %0D%0A in the route must not end the log line and start a forged one");
+        }
+
+        [Test]
         public async Task GetIcon_WithCachingOff_StreamsTheFileFromDisc()
         {
             // Arrange

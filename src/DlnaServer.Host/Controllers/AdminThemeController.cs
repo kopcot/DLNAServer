@@ -1,4 +1,5 @@
 using DlnaServer.Admin;
+using DlnaServer.Host.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DlnaServer.Host.Controllers
@@ -60,7 +61,7 @@ namespace DlnaServer.Host.Controllers
                     break;
 
                 default:
-                    LogThemeRefused(theme);
+                    LogThemeRefused(LogText.Untrusted(theme));
 
                     return BadRequest();
             }
@@ -71,7 +72,7 @@ namespace DlnaServer.Host.Controllers
 
             if (!IsAdminPath(target))
             {
-                LogThemeReturnUrlRejected(returnUrl);
+                LogThemeReturnUrlRejected(LogText.Untrusted(returnUrl));
                 target = AdminRoot;
             }
 
@@ -88,8 +89,9 @@ namespace DlnaServer.Host.Controllers
         /// <remarks>
         /// Starting with <c>/admin</c> already rules out <c>//host</c> and <c>/\host</c>, which a browser
         /// reads as another site; the segment boundary rules out <c>/administrator</c>. Only printable ASCII
-        /// without a backslash or a dot segment is let through - the page's own address is always that,
-        /// percent-encoded - so nothing reaches the header that a browser could resolve elsewhere.
+        /// without a backslash, a <c>..</c> or a <c>%</c> is let through, so nothing reaches the header that a
+        /// browser could resolve elsewhere: a browser decodes <c>%2e%2e</c> into a dot segment, so an escape is
+        /// refused rather than decoded and checked.
         /// </remarks>
         internal static bool IsAdminPath([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? url)
         {
@@ -107,7 +109,7 @@ namespace DlnaServer.Host.Controllers
 
             foreach (var character in url)
             {
-                if (character is < '!' or > '~' or '\\')
+                if (character is < '!' or > '~' or '\\' or '%')
                 {
                     return false;
                 }

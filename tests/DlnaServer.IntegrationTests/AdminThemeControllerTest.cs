@@ -1,8 +1,10 @@
 using DlnaServer.Admin;
 using DlnaServer.Host.Controllers;
+using DlnaServer.Host.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DlnaServer.IntegrationTests
@@ -89,7 +91,7 @@ namespace DlnaServer.IntegrationTests
 
         [TestCase("/admin")]
         [TestCase("/admin/library/3f2504e0-4f89-11d3-9a0c-0305e82c3301")]
-        [TestCase("/admin/library/search/files?name=holiday%20film&page=2")]
+        [TestCase("/admin/library/search/files?page=2")]
         [TestCase("/admin?x=1")]
         [TestCase("/admin#top")]
         public void Choose_ReturnUrlIsAnAdminPage_SeesOtherToIt(string returnUrl)
@@ -114,6 +116,10 @@ namespace DlnaServer.IntegrationTests
         [TestCase("/admin.evil.example")]
         [TestCase("/admin\\..\\manage")]
         [TestCase("/admin/../manage/stop")]
+        [TestCase("/admin/%2e%2e/manage")]
+        [TestCase("/admin/%2E%2E/x")]
+        [TestCase("/admin%2F..")]
+        [TestCase("/admin/library/search/files?name=holiday%20film")]
         [TestCase("/manage/stop")]
         [TestCase("admin/settings")]
         [TestCase("/admin/settings\r\nSet-Cookie: x=y")]
@@ -137,9 +143,68 @@ namespace DlnaServer.IntegrationTests
                 "because a doctored return address does not make the theme itself wrong");
         }
 
-        private static AdminThemeController CreateController()
+        [Test]
+        public void Choose_ReturnUrlWithALineBreak_IsLoggedOnOneLineAndStillRejected()
         {
-            return new AdminThemeController(NullLogger<AdminThemeController>.Instance)
+            // Arrange
+            using var logs = new RecordingLoggerProvider();
+            using var factory = LoggerFactory.Create(b => b.AddProvider(logs));
+            var controller = CreateController(factory.CreateLogger<AdminThemeController>());
+            const string returnUrl = "/admin/x\r\n[WRN] forged line";
+
+            // Act
+            _ = controller.Choose(theme: AdminTheme.Dark, returnUrl: returnUrl);
+
+            // Assert
+            controller.Response.Headers.Location.ToString().Should().Be("/admin",
+                "because the check sees the value as it was sent, line break included, and refuses it");
+            var rejected = logs.Entries.Single(static e => e.EventId.Id == 3);
+            rejected.Message.Should().NotContainAny(["\r", "\n"],
+                "because a line break the sender wrote must not end the log line and start a forged one");
+            rejected.Message.Should().Contain(@"/admin/x\u000D\u000A[WRN] forged line",
+                "because the logged copy keeps the value readable, with the line break written as an escape");
+        }
+
+        [Test]
+        public void Choose_ReturnUrlLongerThanALoggedValue_IsFollowedWhole()
+        {
+            // Arrange
+            var controller = CreateController();
+            var returnUrl = "/admin/settings?page=" + new string('1', LogText.MaximumLength * 2);
+
+            // Act
+            _ = controller.Choose(theme: AdminTheme.Dark, returnUrl: returnUrl);
+
+            // Assert
+            controller.Response.Headers.Location.ToString().Should().Be(returnUrl,
+                "because only the logged copy is cut; the address checked and followed is the one the form sent");
+        }
+
+        [Test]
+        public void Choose_LongThemeValue_IsLoggedCut()
+        {
+            // Arrange
+            using var logs = new RecordingLoggerProvider();
+            using var factory = LoggerFactory.Create(b => b.AddProvider(logs));
+            var controller = CreateController(factory.CreateLogger<AdminThemeController>());
+            var theme = new string('x', 5_000);
+
+            // Act
+            var result = controller.Choose(theme: theme, returnUrl: ReturnUrl);
+
+            // Assert
+            StatusOf(result).Should().Be(StatusCodes.Status400BadRequest,
+                "because a long value is still not a theme");
+            var refused = logs.Entries.Single(static e => e.EventId.Id == 2);
+            refused.Message.Should().Contain(new string('x', LogText.MaximumLength) + LogText.TruncatedMarker,
+                "because the logged copy keeps the start of the value and says that it was cut");
+            refused.Message.Should().NotContain(new string('x', LogText.MaximumLength + 1),
+                "because a client must not be able to write an arbitrarily long log line");
+        }
+
+        private static AdminThemeController CreateController(ILogger<AdminThemeController>? logger = null)
+        {
+            return new AdminThemeController(logger ?? NullLogger<AdminThemeController>.Instance)
             {
                 ControllerContext = new ControllerContext
                 {

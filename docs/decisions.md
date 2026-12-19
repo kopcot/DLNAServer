@@ -1469,6 +1469,14 @@ Originally the live remainder of the review documents deleted on 2026-09-08 - th
 and is not reproduced; what survived is here, and nothing else points at those files any more. The
 second traps list comes from the 2026-09-08 fix pass (section 6i), not from anything deleted.
 
+### Open work and rejected items from the theme switch's review (6zzm)
+
+- **Owed: a release note in the next version's entry** - one sentence that a crafted request can no longer write a false line into the log. `v2.3.1219` was tagged before the fix, so it belongs to whichever version ships next, and the 2.3 entry must not claim it.
+- **Open: two middlewares still log the request path raw.** `ConnectionLoggingMiddleware` (`{Path}` and `{UserAgent}`, Debug) and `ApiBlockingMiddleware` (`{Path}`, Debug) write `Request.Path.Value`, which is decoded, so a `%0D%0A` in a URL reaches the line. Not done, since they are middlewares rather than the controllers this pass covered, and both are Debug; the fix is the same `LogText.Untrusted` at the call site. `UploadController` needs nothing: its file names are sanitised and `UploadSecurityLog` escapes every value.
+- **Rejected: a length cap on the theme form's `returnUrl`.** Only the sender sees the long `Location`, and the request body is capped at 256 KB.
+- **Rejected: reading the theme cookie once and cascading it to `NavMenu`.** Both reads go through `AdminTheme.Forced`; a cascade adds code for no gain.
+- **Trap: an admin page whose address needs a `%` cannot be the theme form's return address** - `IsAdminPath` refuses any `%` and sends the browser to the Dashboard. No page needs one today (every route parameter is a GUID, and Upload's one query value is a GUID); a page that writes free text into its query string must widen the check to decode-then-check, not drop it.
+
 ### Open work and traps from the slow-query fixes (6zzk)
 
 - **Open: read the NAS's `slowQuery.log` after the next deploy.** The subtitle sync, the Dashboard count and the file search were measured on a synthetic NAS-shaped database only (history 6zzk, [ADR 0055](ADR/0055-scan-wide-reads-judge-hiding-per-folder.md)); every line of the log names the build that wrote it.
