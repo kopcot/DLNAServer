@@ -17,7 +17,21 @@ namespace DlnaServer.Host.Controllers
         [LoggerMessage(
             EventId = 3,
             Level = LogLevel.Warning,
-            Message = "Admin theme return address '{ReturnUrl}' is not an admin page on this server; sent to the Dashboard instead")]
-        private partial void LogThemeReturnUrlRejected(string? returnUrl);
+            Message = "Admin theme return address '{ReturnUrl}' and Referer '{Referer}' are neither an admin page on this "
+                + "server; sent to the Dashboard instead")]
+        private partial void LogThemeReturnUrlRejected(string? returnUrl, string referer);
+
+        [LoggerMessage(
+            EventId = 4,
+            Level = LogLevel.Debug,
+            Message = "Admin theme returns to '{ReturnUrl}', the page in the Referer header")]
+        private partial void LogThemeReturnToReferer(string returnUrl);
+
+        [LoggerMessage(
+            EventId = 5,
+            Level = LogLevel.Debug,
+            Message = "Admin theme returns to '{ReturnUrl}', the form's return address: the Referer '{Referer}' is not an "
+                + "admin page on this server, or was not sent")]
+        private partial void LogThemeReturnToFormField(string returnUrl, string referer);
     }
 }

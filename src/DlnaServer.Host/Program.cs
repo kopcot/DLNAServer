@@ -182,21 +182,53 @@ namespace DlnaServer.Host
             // the database file can safely be deleted. The initializer clears it once it has acted.
             var databaseResetSignal = new DatabaseResetSignal();
 
+            // Set by the catch around the host's run, so the catch around the loop does not log the same exception again.
+            // Both rethrow: the exit code and the report on standard error stay what the runtime makes of it.
+            var isStopLogged = false;
+
             try
             {
                 do
                 {
                     restartSignal.Reset();
 
+                    // The previous host disposed its logger; None tells a failure below that this one has none yet.
+                    Serilog.Log.Logger = Serilog.Core.Logger.None;
+
                     await using (var app = BuildApplication(args, restartSignal, databaseResetSignal))
                     {
                         // Every start, so a log read after a deploy says which build wrote each line.
                         LogStarting(app.Logger, ProductVersion(), RuntimeInformation.FrameworkDescription);
 
-                        await app.RunAsync();
+                        // RunAsync without its own disposal, which would take app.log's sink with it before the catch
+                        // below could write to it; leaving this block disposes the host instead.
+                        try
+                        {
+                            await app.StartAsync();
+                            await app.WaitForShutdownAsync();
+                        }
+                        catch (Exception exception)
+                        {
+                            LogStopped(exception);
+                            isStopLogged = true;
+
+                            throw;
+                        }
                     }
                 }
                 while (restartSignal.IsRestartRequested);
+            }
+            catch (Exception exception) when (!isStopLogged)
+            {
+                // Building the host failed. Before its logging existed, nothing would reach app.log or error.log.
+                if (ReferenceEquals(Serilog.Log.Logger, Serilog.Core.Logger.None))
+                {
+                    Serilog.Log.Logger = CreateFallbackLogger();
+                }
+
+                LogStopped(exception);
+
+                throw;
             }
             finally
             {
@@ -650,16 +682,9 @@ namespace DlnaServer.Host
                 .WriteTo.Logger(static sub => ConfigureAppLog(
                     sub,
                     Path.Combine(LogFolderName, "app.log")))
-                .WriteTo.File(
-                    path: Path.Combine(LogFolderName, "error.log"),
-                    restrictedToMinimumLevel: LogEventLevel.Error,
-                    outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff} {Level:u3}] [{SourceContext}]{NewLine}"
-                        + "{Message:lj}{NewLine}TraceId: {TraceId}{NewLine}SpanId: {SpanId}{NewLine}{Exception}{NewLine}",
-                    rollingInterval: RollingInterval.Day,
-                    fileSizeLimitBytes: LogFileSizeLimitBytes,
-                    rollOnFileSizeLimit: true,
-                    retainedFileCountLimit: AppLogRetainedFileCountLimit,
-                    retainedFileTimeLimit: TimeSpan.FromDays(7))
+                .WriteTo.Logger(static sub => ConfigureErrorLog(
+                    sub,
+                    Path.Combine(LogFolderName, "error.log")))
                 .CreateLogger();
 
             _ = builder.Logging.AddSerilog(serilog, dispose: true);
@@ -670,6 +695,35 @@ namespace DlnaServer.Host
             Serilog.Log.Logger = serilog;
 
             return serilog;
+        }
+
+        /// <summary>
+        /// The logger an exception that stops the server is written through when it was thrown before
+        /// <see cref="ConfigureLogging"/> ran: <c>app.log</c> and <c>error.log</c>, at the paths that method gives them.
+        /// </summary>
+        /// <remarks>
+        /// That is a failure while the configuration is read - a <c>config.json</c> value that does not convert to its
+        /// setting's type, say - and without this it reached standard error only.
+        /// </remarks>
+        private static Serilog.Core.Logger CreateFallbackLogger()
+        {
+            return new LoggerConfiguration()
+                .WriteTo.Logger(static sub => ConfigureAppLog(
+                    sub,
+                    Path.Combine(LogFolderName, "app.log")))
+                .WriteTo.Logger(static sub => ConfigureErrorLog(
+                    sub,
+                    Path.Combine(LogFolderName, "error.log")))
+                .CreateLogger();
+        }
+
+        // Through Serilog's static logger, because the catch around the restart loop runs where no host, and so
+        // no ILogger, exists.
+        private static void LogStopped(Exception exception)
+        {
+            Serilog.Log.ForContext(typeof(Program)).Fatal(
+                exception,
+                "The server stopped on an exception it did not handle, and the process exits with it");
         }
 
         /// <summary>
@@ -730,6 +784,27 @@ namespace DlnaServer.Host
                     // error.log, slowQuery.log and uploadSecurity.log stay unbuffered. History 6zz, M-73.
                     buffered: true,
                     flushToDiskInterval: AppLogFlushInterval);
+        }
+
+        /// <summary>
+        /// Configures <paramref name="errorLog"/> as <c>error.log</c>: Error and above only, with the trace and span ids
+        /// on lines of their own, written to <paramref name="path"/> unbuffered.
+        /// </summary>
+        internal static LoggerConfiguration ConfigureErrorLog(
+            LoggerConfiguration errorLog,
+            string path)
+        {
+            return errorLog
+                .WriteTo.File(
+                    path: path,
+                    restrictedToMinimumLevel: LogEventLevel.Error,
+                    outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff} {Level:u3}] [{SourceContext}]{NewLine}"
+                        + "{Message:lj}{NewLine}TraceId: {TraceId}{NewLine}SpanId: {SpanId}{NewLine}{Exception}{NewLine}",
+                    rollingInterval: RollingInterval.Day,
+                    fileSizeLimitBytes: LogFileSizeLimitBytes,
+                    rollOnFileSizeLimit: true,
+                    retainedFileCountLimit: AppLogRetainedFileCountLimit,
+                    retainedFileTimeLimit: TimeSpan.FromDays(7));
         }
 
         /// <summary>

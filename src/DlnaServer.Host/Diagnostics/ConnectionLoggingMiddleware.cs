@@ -46,22 +46,23 @@ namespace DlnaServer.Host.Diagnostics
             var connection = context.Connection;
             var request = context.Request;
 
+            // The path arrives decoded, so a %0D%0A in it is a real line break; the user agent is the client's too.
             LogRequestReceived(
                 request.Method,
-                request.Path.Value ?? "/",
+                LogText.Untrusted(request.Path.Value ?? "/"),
                 request.QueryString.HasValue ? request.QueryString.Value! : string.Empty,
                 connection.RemoteIpAddress?.ToString(),
                 connection.RemotePort,
                 connection.LocalIpAddress?.ToString(),
                 connection.LocalPort,
-                request.Headers.UserAgent.ToString(),
+                LogText.Untrusted(request.Headers.UserAgent.ToString()),
                 request.Headers.Range.ToString());
 
             await _next(context);
 
             LogResponseSent(
                 request.Method,
-                request.Path.Value ?? "/",
+                LogText.Untrusted(request.Path.Value ?? "/"),
                 context.Response.StatusCode,
                 context.Response.ContentLength);
         }

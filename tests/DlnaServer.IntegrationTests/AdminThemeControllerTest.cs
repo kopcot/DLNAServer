@@ -20,6 +20,7 @@ namespace DlnaServer.IntegrationTests
     internal sealed class AdminThemeControllerTest
     {
         private const string ReturnUrl = "/admin/settings";
+        private const string Origin = "http://nas.local:26853";
 
         [TestCase(AdminTheme.Dark)]
         [TestCase(AdminTheme.Light)]
@@ -144,6 +145,108 @@ namespace DlnaServer.IntegrationTests
         }
 
         [Test]
+        public void Choose_RefererIsAnAdminPageOnThisOrigin_SeesOtherToTheRefererRatherThanTheFormsAddress()
+        {
+            // Arrange
+            using var logs = new RecordingLoggerProvider();
+            using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Debug));
+            var controller = CreateController(factory.CreateLogger<AdminThemeController>());
+            const string currentPage = "/admin/library/search/files?kind=video&page=2";
+            controller.Request.Headers.Referer = Origin + currentPage;
+
+            // Act
+            _ = controller.Choose(theme: AdminTheme.Dark, returnUrl: "/admin/library/search/files");
+
+            // Assert
+            controller.Response.Headers.Location.ToString().Should().Be(currentPage,
+                "because the Referer is the page the browser is on now, filters a page wrote after loading included");
+            logs.Entries.Should().Contain(static e => e.EventId.Id == 4,
+                "because which source decided the return address is logged for debugging");
+        }
+
+        [TestCase("http://evil.example/admin/settings")]
+        [TestCase("http://nas.local:26852/admin/settings")]
+        [TestCase("https://nas.local:26853/admin/settings")]
+        [TestCase("http://nas.local:268530/admin/settings")]
+        [TestCase("http://nas.local:26853@evil.example/admin/settings")]
+        [TestCase("http://nas.local")]
+        public void Choose_RefererFromAnotherOrigin_IsIgnoredForTheFormsAddress(string referer)
+        {
+            // Arrange
+            var controller = CreateController();
+            controller.Request.Headers.Referer = referer;
+
+            // Act
+            _ = controller.Choose(theme: AdminTheme.Dark, returnUrl: ReturnUrl);
+
+            // Assert
+            controller.Response.Headers.Location.ToString().Should().Be(ReturnUrl,
+                "because only a page on this server's own origin and port may decide where the browser goes");
+        }
+
+        [TestCase("/admin/../manage/stop")]
+        [TestCase("/admin/%2e%2e/manage")]
+        [TestCase("/manage/stop")]
+        [TestCase("/administrator")]
+        [TestCase("/admin\\..\\manage")]
+        [TestCase("/admin/caf\u00e9")]
+        [TestCase("/admin/library/search/files?name=holiday%20film")]
+        public void Choose_RefererOnThisOriginIsNotAnAdminPage_IsIgnoredForTheFormsAddress(string refererPath)
+        {
+            // Arrange
+            var controller = CreateController();
+            controller.Request.Headers.Referer = Origin + refererPath;
+
+            // Act
+            _ = controller.Choose(theme: AdminTheme.Dark, returnUrl: ReturnUrl);
+
+            // Assert
+            controller.Response.Headers.Location.ToString().Should().Be(ReturnUrl,
+                "because the Referer passes the same check as the form's address - and an escaped query, which that "
+                + "check refuses, falls back to the address the page was rendered with");
+        }
+
+        [Test]
+        public void Choose_NoReferer_SeesOtherToTheFormsAddressAndLogsWhy()
+        {
+            // Arrange
+            using var logs = new RecordingLoggerProvider();
+            using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Debug));
+            var controller = CreateController(factory.CreateLogger<AdminThemeController>());
+
+            // Act
+            _ = controller.Choose(theme: AdminTheme.Dark, returnUrl: ReturnUrl);
+
+            // Assert
+            controller.Response.Headers.Location.ToString().Should().Be(ReturnUrl,
+                "because a browser or proxy sending no Referer still comes back to the page it was on");
+            logs.Entries.Should().Contain(static e => e.EventId.Id == 5,
+                "because which source decided the return address is logged for debugging");
+        }
+
+        [Test]
+        public void Choose_RefererAndFormsAddressBothRefused_SeesOtherToTheDashboardAndLogsBothOnOneLine()
+        {
+            // Arrange
+            using var logs = new RecordingLoggerProvider();
+            using var factory = LoggerFactory.Create(b => b.AddProvider(logs));
+            var controller = CreateController(factory.CreateLogger<AdminThemeController>());
+            controller.Request.Headers.Referer = Origin + "/manage/stop\r\n[WRN] forged line";
+
+            // Act
+            _ = controller.Choose(theme: AdminTheme.Dark, returnUrl: "/manage/stop");
+
+            // Assert
+            controller.Response.Headers.Location.ToString().Should().Be("/admin",
+                "because neither address is an admin page on this server");
+            var rejected = logs.Entries.Single(static e => e.EventId.Id == 3);
+            rejected.Message.Should().NotContainAny(["\r", "\n"],
+                "because a line break in a client's header must not end the log line and start a forged one");
+            rejected.Message.Should().Contain(@"/manage/stop\u000D\u000A[WRN] forged line",
+                "because the refused Referer is logged next to the refused form address, escaped");
+        }
+
+        [Test]
         public void Choose_ReturnUrlWithALineBreak_IsLoggedOnOneLineAndStillRejected()
         {
             // Arrange
@@ -208,7 +311,14 @@ namespace DlnaServer.IntegrationTests
             {
                 ControllerContext = new ControllerContext
                 {
-                    HttpContext = new DefaultHttpContext(),
+                    HttpContext = new DefaultHttpContext
+                    {
+                        Request =
+                        {
+                            Scheme = "http",
+                            Host = new HostString("nas.local:26853"),
+                        },
+                    },
                 },
             };
         }

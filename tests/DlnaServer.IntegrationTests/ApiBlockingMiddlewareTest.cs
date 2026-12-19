@@ -1,5 +1,6 @@
 using DlnaServer.Host.Diagnostics;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DlnaServer.IntegrationTests
@@ -76,6 +77,32 @@ namespace DlnaServer.IntegrationTests
             context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable,
                 "because 503 is what tells a renderer to come back later - and the health exemption matches "
                 + "whole path segments only, so a path merely starting with 'health' is still refused");
+        }
+
+        [Test]
+        public async Task InvokeAsync_WhileBlockedWithALineBreakInThePath_LogsTheRefusalOnOneLine()
+        {
+            // Arrange
+            var provider = new RecordingLoggerProvider();
+            using var factory = LoggerFactory.Create(b => b.AddProvider(provider).SetMinimumLevel(LogLevel.Debug));
+            var middleware = new ApiBlockingMiddleware(
+                next: static _ => Task.CompletedTask,
+                blocker: _blocker,
+                timeProvider: _time,
+                logger: factory.CreateLogger<ApiBlockingMiddleware>());
+            _blocker.Block(duration: TimeSpan.FromHours(1), reason: "maintenance");
+            var context = new DefaultHttpContext();
+            context.Request.Path = "/MediaItem/x\r\n[WRN] forged line";
+
+            // Act
+            await middleware.InvokeAsync(context: context);
+
+            // Assert
+            var refused = provider.Entries.Single(static e => e.EventId.Id == 1);
+            refused.Message.Should().NotContainAny(["\r", "\n"],
+                "because a line break decoded from %0D%0A in the path must not end the line and start a forged one");
+            refused.Message.Should().Contain(@"/MediaItem/x\u000D\u000A[WRN] forged line",
+                "because the logged path stays readable, with the line break written as an escape");
         }
     }
 }

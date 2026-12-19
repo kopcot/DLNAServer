@@ -56,7 +56,6 @@
     --font: "Trebuchet MS", "Lucida Grande", "Lucida Sans Unicode", "Lucida Sans", Arial, sans-serif;
     --radius: 14px;
     --radius-control: 10px;
-    --radius-pill: 999px;
 }
 
 /*
@@ -686,23 +685,6 @@ html:has(.savebar) { scroll-padding-bottom: 96px; }
 */
 .tilecell { display: flex; flex-direction: column; }
 .tilecell .tile { flex: 1 1 auto; }
-/*
-    A fixed three-column grid rather than a wrapping row: laid out as a row the six controls broke wherever
-    the tile happened to end, and a "Thumb" label could finish a line with its two buttons on the next one,
-    reading as though they belonged to "Meta". Each kind now always owns one row.
-*/
-.tileactions {
-    display: grid;
-    grid-template-columns: max-content auto auto;
-    align-items: center;
-    justify-content: start;
-    gap: 4px 6px;
-    padding: 6px 2px 0;
-    font-size: 11px;
-}
-/* Too small for a keycap's lip: a flat pill instead. */
-.tileactions button { padding: 2px 8px; font-size: 11px; border-radius: var(--radius-pill); box-shadow: none; }
-.tileactions button:active:not(:disabled) { transform: none; box-shadow: none; }
 .tile {
     background: linear-gradient(180deg, var(--panel-top), var(--panel-bottom));
     border: 1px solid var(--card-edge);

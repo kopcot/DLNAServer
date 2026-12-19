@@ -94,7 +94,7 @@ namespace DlnaServer.Host.Diagnostics
                 context.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
             }
 
-            LogRefused(context.Request.Path.Value, _blocker.Reason);
+            LogRefused(LogText.Untrusted(context.Request.Path.Value), _blocker.Reason);
 
             return Task.CompletedTask;
         }

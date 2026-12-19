@@ -62,6 +62,13 @@ being watched, or the file has been barred from the cache after a read failure. 
 reports the resolved budget, what is held and the hit rate, and *Search files* can list files barred from
 memory.
 
+## The server stops as soon as it starts
+
+Read the end of `logs/error.log`, or of `logs/app.log`: a server that stops on an exception writes it there as a
+`FTL` entry, *The server stopped on an exception it did not handle*, followed by the exception, and a setting
+`config.json` cannot keep is named in it with the reason. The same report still goes to the console. Builds
+from before this change, `2.3.1219` among them, wrote it to the console only.
+
 ## A setting was changed and nothing happened
 
 Most settings apply without a restart. The ones that do not say so on the Settings page - `Upload.Enabled`

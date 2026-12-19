@@ -38,6 +38,36 @@ namespace DlnaServer.IntegrationTests
         }
 
         [Test]
+        public async Task InvokeAsync_WithALineBreakInThePathAndTheUserAgent_LogsEachLineWhole()
+        {
+            // Arrange
+            var provider = new RecordingLoggerProvider();
+            using var factory = LoggerFactory.Create(b => b.AddProvider(provider).SetMinimumLevel(LogLevel.Debug));
+            var middleware = new ConnectionLoggingMiddleware(
+                next: static _ => Task.CompletedTask,
+                logger: factory.CreateLogger<ConnectionLoggingMiddleware>());
+            var context = new DefaultHttpContext();
+            context.Request.Method = HttpMethods.Get;
+            context.Request.Path = "/fileserver/x\r\n[WRN] forged path";
+            context.Request.Headers.UserAgent = "VLC\r\n[ERR] forged agent";
+
+            // Act
+            await middleware.InvokeAsync(context: context);
+
+            // Assert
+            provider.Entries.Should().HaveCount(2,
+                "because the request and the response each log one entry");
+            provider.Entries.Should().OnlyContain(static e => !e.Message.Contains('\r') && !e.Message.Contains('\n'),
+                "because a line break the client sent, decoded from %0D%0A in a path, must not end the line and start a forged one");
+            provider.Entries.First().Message.Should().Contain(@"/fileserver/x\u000D\u000A[WRN] forged path",
+                "because the logged path stays readable, with the line break written as an escape");
+            provider.Entries.First().Message.Should().Contain(@"VLC\u000D\u000A[ERR] forged agent",
+                "because the user agent is the client's own text too");
+            provider.Entries.Last().Message.Should().Contain(@"/fileserver/x\u000D\u000A[WRN] forged path",
+                "because the response line logs the same path, escaped the same way");
+        }
+
+        [Test]
         public void InvokeAsync_WithDebugOff_HandsBackTheNextDelegatesOwnTask()
         {
             // Arrange
