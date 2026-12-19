@@ -828,24 +828,33 @@ namespace DlnaServer.IntegrationTests
         public async Task IsCollectionDue_CalledConcurrently_IsDueOncePerThresholdReached()
         {
             // Arrange
-            const int Gen2Count = -30;
-            _ = ServedFileCache.IsCollectionDue(evictedBytes: 0, gen2Count: Gen2Count);
-            var due = 0;
+            // Many rounds, each on a gen2 count of its own: one round lost the race about once in thirty runs.
+            const int Rounds = 200;
+            var dueByRound = new int[Rounds];
 
             // Act
-            await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
+            for (var round = 0; round < Rounds; round++)
             {
-                for (var i = 0; i < 32; i++)
+                var gen2Count = -1_000 - round;
+                _ = ServedFileCache.IsCollectionDue(evictedBytes: 0, gen2Count: gen2Count);
+                var due = 0;
+
+                await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
                 {
-                    if (ServedFileCache.IsCollectionDue(evictedBytes: BytesPerMegabyte, gen2Count: Gen2Count))
+                    for (var i = 0; i < 32; i++)
                     {
-                        _ = Interlocked.Increment(ref due);
+                        if (ServedFileCache.IsCollectionDue(evictedBytes: BytesPerMegabyte, gen2Count: gen2Count))
+                        {
+                            _ = Interlocked.Increment(ref due);
+                        }
                     }
-                }
-            })));
+                })));
+
+                dueByRound[round] = due;
+            }
 
             // Assert
-            due.Should().BeInRange(1, 8,
+            dueByRound.Should().OnlyContain(d => d >= 1 && d <= 8,
                 "because 256 MB evicted from eight threads asks for at most one collection per 32 MB, never one per eviction");
         }
 

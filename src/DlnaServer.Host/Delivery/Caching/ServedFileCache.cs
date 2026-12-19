@@ -295,8 +295,9 @@ namespace DlnaServer.Host.Delivery.Caching
         /// </summary>
         /// <remarks>
         /// A gen2 since the tally started - one the runtime made on its own, or the last forced one - has already
-        /// freed every payload counted before it, so the tally starts again. Lock-free and approximate under a race:
-        /// the worst case is a collection one payload early or late.
+        /// freed every payload counted before it, so the tally starts again. Lock-free: the add that reaches the
+        /// threshold and the reset to zero are one compare-and-swap, so each crossing answers due exactly once. An
+        /// add and the gen2 restart can still race, and the worst case there is one payload's bytes not counted.
         /// <para>
         /// <c>internal</c> with the gen2 count passed in, so the threshold is asserted without a collection
         /// happening in the middle of the test.
@@ -309,14 +310,21 @@ namespace DlnaServer.Host.Delivery.Caching
                 _ = Interlocked.Exchange(ref _evictedBytesSinceCollection, 0);
             }
 
-            if (Interlocked.Add(ref _evictedBytesSinceCollection, evictedBytes) < EvictedBytesPerCollection)
+            // An add, a check and a separate reset let a second adder see the same crossing and also answer due.
+            while (true)
             {
-                return false;
+                var tally = Interlocked.Read(ref _evictedBytesSinceCollection);
+                var added = tally + evictedBytes;
+                var isDue = added >= EvictedBytesPerCollection;
+                var next = isDue
+                    ? 0
+                    : added;
+
+                if (Interlocked.CompareExchange(ref _evictedBytesSinceCollection, next, tally) == tally)
+                {
+                    return isDue;
+                }
             }
-
-            _ = Interlocked.Exchange(ref _evictedBytesSinceCollection, 0);
-
-            return true;
         }
 
         private static void OnMediaEvicted(object key, object? value, EvictionReason reason, object? state)
