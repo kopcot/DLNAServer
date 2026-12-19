@@ -92,14 +92,32 @@ namespace DlnaServer.Host.Delivery.Caching
 
         private readonly IOptionsMonitor<DlnaOptions> _options;
         private readonly ILogger<ServedFileCache> _logger;
+        private readonly Func<string, int, Task<ReadOnlyMemory<byte>>> _readFile;
 
         public ServedFileCache(
             IOptionsMonitor<DlnaOptions> options,
             TimeProvider timeProvider,
             ILogger<ServedFileCache> logger)
+            : this(options, timeProvider, logger, ReadBucketedAsync)
+        {
+        }
+
+        /// <param name="options">The options the cache reads its budget and limits from.</param>
+        /// <param name="timeProvider">The clock behind expiry and the expired-entry sweep.</param>
+        /// <param name="logger">The cache's logger.</param>
+        /// <param name="readFile">
+        /// Reads a file of the given length. Replaceable so a test can hold a shared read open; whether a
+        /// real read is still running when a waiter gives up depends on the disc, not on the test.
+        /// </param>
+        internal ServedFileCache(
+            IOptionsMonitor<DlnaOptions> options,
+            TimeProvider timeProvider,
+            ILogger<ServedFileCache> logger,
+            Func<string, int, Task<ReadOnlyMemory<byte>>> readFile)
         {
             _options = options;
             _logger = logger;
+            _readFile = readFile;
 
             var fileCache = options.CurrentValue.FileCache;
             BudgetInBytes = ResolveBudgetInBytes(fileCache);
@@ -569,7 +587,7 @@ namespace DlnaServer.Host.Delivery.Caching
 
                 // CancellationToken.None: the read is shared between every caller waiting on this path,
                 // so one of them going away must not abandon it for the others.
-                var content = await ReadBucketedAsync(filePath, (int)info.Length);
+                var content = await _readFile(filePath, (int)info.Length);
 
                 StoreCore(filePath, contentClass, content);
 

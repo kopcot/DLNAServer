@@ -226,19 +226,39 @@ namespace DlnaServer.IntegrationTests
                 "because a finished read must not stay registered, or the next caller would wait on a stale one");
         }
 
+        /// <remarks>
+        /// The read is held open until the waiter has given up. A real read that finished first handed the
+        /// already-cancelled waiter its result instead - <c>WaitAsync</c> returns a completed task before it
+        /// looks at the token - which failed this test once in 30 runs.
+        /// </remarks>
         [Test]
         public async Task LoadAsync_WhenEveryWaiterHasGivenUp_StillRetiresTheReadOnceItFinishes()
         {
             // Arrange
             var path = CreateFile("abandoned.bin", sizeInBytes: 4 * 1024 * 1024);
-            using var cache = CreateCache(new FileCacheOptions());
+            var readGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            using var cache = new ServedFileCache(
+                new StaticOptionsMonitor<DlnaOptions>(new DlnaOptions { FileCache = new FileCacheOptions() }),
+                TimeProvider.System,
+                NullLogger<ServedFileCache>.Instance,
+                readFile: async (filePath, _) =>
+                {
+                    await readGate.Task;
+                    return await File.ReadAllBytesAsync(filePath, CancellationToken.None);
+                });
+
             using var cancelled = new CancellationTokenSource();
             await cancelled.CancelAsync();
 
             // Act
             var abandoned = () => cache.LoadAsync(path, CachedContentClass.Media, cancelled.Token);
             await abandoned.Should().ThrowAsync<OperationCanceledException>(
-                "because the waiter's own token is honoured");
+                "because the waiter's own token is honoured while the read is still running");
+            cache.Describe().ReadsInFlight.Should().Be(1,
+                "because a waiter giving up must not retire the read it was waiting on");
+
+            readGate.SetResult();
 
             var deadline = DateTime.UtcNow.AddSeconds(10);
 
