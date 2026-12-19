@@ -394,8 +394,8 @@ namespace DlnaServer.Host.Indexing
             }
 
             // Evicted media has already asked for the same collection. Running a second one over it would
-            // pause the process twice for one heap's worth of garbage. Not compacting, as the eviction's is not:
-            // a dead large object's region is returned without sliding every live one (ADR 0054).
+            // pause the process twice for one heap's worth of garbage. Neither asks the runtime to compact; the runtime
+            // may still choose to. A dead large object's region is returned without sliding every live one (ADR 0054).
             if (!ServedFileCache.IsCollectingEvictedMedia)
             {
                 GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);

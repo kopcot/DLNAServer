@@ -329,14 +329,14 @@ namespace DlnaServer.Host.Delivery.Caching
         }
 
         /// <remarks>
-        /// <b>Not compacting, and no <see cref="GCLargeObjectHeapCompactionMode.CompactOnce"/>.</b> What released the
-        /// 264.9 MB was running the collection after the callback had let go of the buffer, not compacting: a dead
-        /// film that owns its large-object-heap region has that region returned either way. That was measured only
-        /// for such films and under a heap hard limit; smaller payloads sharing a region, and a heap with no limit,
-        /// are unmeasured (decisions.md 7b). Compacting slid every live film behind the freed one with every thread
-        /// suspended - 21.3 ms against 6.1 ms in a 2 GB container with 512 MB of films still live, and the review
-        /// measured 266 ms for 1.75 GB moved on a dev box (ADR 0054). Compaction stays on <i>Empty the memory</i>,
-        /// where an operator asked for it.
+        /// <b>Does not ask the runtime to compact, and sets no <see cref="GCLargeObjectHeapCompactionMode.CompactOnce"/>;
+        /// the runtime may still choose to.</b> What released the 264.9 MB was running the collection after the
+        /// callback had let go of the buffer, not compacting: a dead film that owns its large-object-heap region has
+        /// that region returned either way. That was measured only for such films and under a heap hard limit;
+        /// smaller payloads sharing a region, and a heap with no limit, are unmeasured (decisions.md 7b). Compacting
+        /// slid every live film behind the freed one with every thread suspended - 21.3 ms against 6.1 ms in a 2 GB
+        /// container with 512 MB of films still live, and the review measured 266 ms for 1.75 GB moved on a dev box
+        /// (ADR 0054). Compaction stays on <i>Empty the memory</i>, where an operator asked for it.
         /// </remarks>
         private static async Task CollectEvictedMediaAsync(ILogger logger)
         {
