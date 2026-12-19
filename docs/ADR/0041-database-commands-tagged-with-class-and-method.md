@@ -30,5 +30,5 @@ The maintainer asked on 2026-11-29 that every database query carry `.TagWith()` 
 
 - **"`SaveChanges`, a transaction, a migration or a connection PRAGMA is untagged" is a false positive.** So is "the shared query builder should carry the tag".
 - **A new query without a tag fails the persistence unit tests or integration tests that run it**, with the untagged SQL in the message. A query that no test runs is not caught, and neither is one a test reaches only through a hosted service's loop whose catch-all logs and absorbs the failure - the test then fails on its own assertion, not on the guard's message.
-- **A tag costs 30 to 50 of the 400 characters `SlowQueryInterceptor` keeps of a slow command**, and it is the part that says where to look.
+- **A tag costs 30 to 50 of the 400 characters `SlowQueryInterceptor` keeps of a slow command**, and it is the part that says where to look. *(8,000 characters since 2026-12-19, history section 6zzk.)*
 - A test helper that recognises a command by its text has to allow for the tag line: `FailingUpdateInterceptor` matches `CommandSource.ExecuteUpdate` for that reason ([decisions.md](../decisions.md) section 7, "Test traps found the hard way").

@@ -16,7 +16,7 @@ worth telling you about is added to the version it belongs to.
 
 **An edit to `appsettings.json` now takes effect at the next restart** - `AllowedHosts` and the logging levels in it among them, where some of it used to apply while the server ran. `config.json`, which the Settings page writes, still applies without one.
 
-**The Dashboard's counts and *Search files* answer faster on a large library**, and a scan spends less time matching subtitle files to their films. Folders and files you have hidden stay hidden exactly as before.
+**The Dashboard's counts and *Search files* answer faster on a large library**, and a scan spends less time matching subtitle files to their films. Folders and files you have hidden stay hidden exactly as before. `logs/slowQuery.log` now starts each run of the server with a line naming its version, keeps a slow command's text in full rather than its first 400 characters, and says how many rows a slow change touched.
 
 Upgrading costs nothing: the index is kept and no rescan is needed.
 

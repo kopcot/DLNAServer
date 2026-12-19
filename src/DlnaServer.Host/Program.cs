@@ -192,6 +192,11 @@ namespace DlnaServer.Host
                     {
                         // Every start, so a log read after a deploy says which build wrote each line.
                         LogStarting(app.Logger, ProductVersion(), RuntimeInformation.FrameworkDescription);
+                        var database = app.Services.GetRequiredService<IOptionsMonitor<DlnaOptions>>().CurrentValue.Database;
+                        WriteSlowQueryLogHeader(
+                            app.Services.GetRequiredService<ILoggerFactory>(),
+                            ProductVersion(),
+                            database.SlowQueryThresholdInMilliseconds);
 
                         await app.RunAsync();
                     }
@@ -286,6 +291,33 @@ namespace DlnaServer.Host
         internal static string[] WithoutDefaultSourceWatches(string[] args)
         {
             return [DefaultSourcesReloadOffArgument, .. args];
+        }
+
+        /// <summary>
+        /// Writes the build and the process start into <c>slowQuery.log</c>, once per host start.
+        /// </summary>
+        /// <remarks>
+        /// That file holds nothing else, so without this line an entry could not be told to belong to the build
+        /// before a deploy or after it. A restart inside the process writes it again with the same process start.
+        /// </remarks>
+        internal static void WriteSlowQueryLogHeader(
+            ILoggerFactory loggerFactory,
+            string version,
+            int thresholdMilliseconds)
+        {
+            var logger = loggerFactory.CreateLogger(PersistenceServiceCollectionExtensions.SlowQueryLogCategory);
+
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            var processStartedUtc = process.StartTime.ToUniversalTime();
+
+            if (thresholdMilliseconds > 0)
+            {
+                LogSlowQueryLogStarted(logger, version, processStartedUtc, thresholdMilliseconds);
+            }
+            else
+            {
+                LogSlowQueryLogOff(logger, version, processStartedUtc);
+            }
         }
 
         // The number the About page shows - the informational version carries the leading zero of MonthDate.

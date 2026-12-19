@@ -37,7 +37,7 @@ namespace DlnaServer.Persistence.Interceptors
         {
             ArgumentNullException.ThrowIfNull(eventData);
 
-            Report(eventData);
+            Report(eventData, rowsAffected: null);
 
             return base.ReaderExecuted(command, eventData, result);
         }
@@ -50,7 +50,7 @@ namespace DlnaServer.Persistence.Interceptors
         {
             ArgumentNullException.ThrowIfNull(eventData);
 
-            Report(eventData);
+            Report(eventData, rowsAffected: null);
 
             return base.ReaderExecutedAsync(command, eventData, result, cancellationToken);
         }
@@ -62,7 +62,7 @@ namespace DlnaServer.Persistence.Interceptors
         {
             ArgumentNullException.ThrowIfNull(eventData);
 
-            Report(eventData);
+            Report(eventData, rowsAffected: result);
 
             return base.NonQueryExecuted(command, eventData, result);
         }
@@ -77,7 +77,7 @@ namespace DlnaServer.Persistence.Interceptors
         {
             ArgumentNullException.ThrowIfNull(eventData);
 
-            Report(eventData);
+            Report(eventData, rowsAffected: result);
 
             return base.NonQueryExecutedAsync(command, eventData, result, cancellationToken);
         }
@@ -107,7 +107,8 @@ namespace DlnaServer.Persistence.Interceptors
             return base.DataReaderDisposing(command, eventData, result);
         }
 
-        private void Report(CommandExecutedEventData eventData)
+        // A reader's rows are not known yet when its first row arrives; the read line counts them.
+        private void Report(CommandExecutedEventData eventData, int? rowsAffected)
         {
             var thresholdMilliseconds = _options.CurrentValue.Database.SlowQueryThresholdInMilliseconds;
 
@@ -123,10 +124,16 @@ namespace DlnaServer.Persistence.Interceptors
                 return;
             }
 
-            LogSlowQuery(
-                elapsed,
-                thresholdMilliseconds,
-                Summarise(eventData.Command.CommandText));
+            var commandText = Summarise(eventData.Command.CommandText);
+
+            if (rowsAffected is { } rows)
+            {
+                LogSlowNonQuery(elapsed, thresholdMilliseconds, rows, commandText);
+            }
+            else
+            {
+                LogSlowQuery(elapsed, thresholdMilliseconds, commandText);
+            }
         }
 
         /// <summary>
@@ -134,7 +141,9 @@ namespace DlnaServer.Persistence.Interceptors
         /// </summary>
         private static string Summarise(string commandText)
         {
-            const int maximumLength = 400;
+            // Room for the longest read measured, the file search with every filter at about 6,300 characters, which
+            // a 400-character cut ended inside its column list. A SaveChanges INSERT batch can still be cut.
+            const int maximumLength = 8_000;
 
             var singleLine = commandText
                 .ReplaceLineEndings(" ")
