@@ -39,6 +39,7 @@ flowchart TB
     subgraph AdminPort["Admin port"]
         AdminUi["Admin UI (Blazor)<br/>DlnaServer.Admin"]
         Upload["UploadController"]
+        Theme["AdminThemeController<br/>/admin/theme"]
         AdminMedia["AdminMediaController<br/>media, thumbnails, subtitle downloads"]
     end
 
@@ -76,6 +77,7 @@ flowchart TB
     Admin -- "uploads" --> Upload
     Admin -- "scripts" --> Manage
     Admin -- "previews" --> AdminMedia
+    Admin -- "chooses a theme" --> Theme
 
     BrowseSoap -- "calls Browse, hands the rest to SoapCore" --> ContentDirectory
     ContentDirectory -- "reads the index" --> Repositories
@@ -129,7 +131,7 @@ flowchart TB
     classDef disc fill:#ffe8b3,stroke:#e08e00,color:#6b4200
     class Renderer,Admin actor
     class SsdpListener,SsdpNotifier,BrowseSoap,ContentDirectory,ConnectionManager,AvTransport,Events,FileServer,Manage,Resolver,Cache,CacheFill protocol
-    class AdminUi,Upload,AdminMedia admin
+    class AdminUi,Upload,Theme,AdminMedia admin
     class Watcher,Indexer,Scanner,Processing,Processor library
     class Repositories,Db,Initializer,Ready,ScanSignal,ResetSignal,Override,Subscriptions state
     class Disc disc

@@ -146,7 +146,7 @@ fails is reported on the page as saved but not applied; the file watcher and the
 effect until a restart (the two ports, and the cache's total budget) say so on the page rather than
 implying otherwise.
 
-Every colour and shape on the admin pages is taken from the server's own icons - the device icon a television shows for this server, which is also the browser tab icon and sits beside the name in the menu, and the media-kind icons on a tile with no preview - so the pages and the icon read as the same product. The pages follow the device's light or dark setting. Which colour comes from where, and the contrast each pair reaches, is in [ADR 0039](ADR/0039-admin-colours-and-shape-come-from-the-device-icon.md).
+Every colour and shape on the admin pages is taken from the server's own icons - the device icon a television shows for this server, which is also the browser tab icon and sits beside the name in the menu, and the media-kind icons on a tile with no preview - so the pages and the icon read as the same product. The pages follow the device's light or dark setting unless a browser chose *Light* or *Dark* at the end of the menu, which that browser keeps in a cookie ([ADR 0057](ADR/0057-admin-theme-chosen-per-browser-by-cookie.md)). Which colour comes from where, and the contrast each pair reaches, is in [ADR 0039](ADR/0039-admin-colours-and-shape-come-from-the-device-icon.md).
 
 ## Management endpoints
 

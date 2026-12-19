@@ -71,6 +71,7 @@ Every standing decision about this server lives here, one file per decision. Thi
 | [0053](0053-browse-answered-outside-soapcore.md) | Browse is answered outside SoapCore, with SoapCore's bytes | Accepted | 2026-12-01 |
 | [0054](0054-forced-collections-do-not-compact-and-wait-for-a-payload.md) | Forced collections do not compact, and wait for a payload worth collecting | Accepted | 2026-12-02 |
 | [0055](0055-scan-wide-reads-judge-hiding-per-folder.md) | The Dashboard count and the file search judge hiding per folder, with the same result | Accepted | 2026-12-19 |
-| [0056](0056-admin-dark-theme-and-shapes-follow-a-plum-keycap-style.md) | The admin dark theme takes a violet-plum surface palette, and both themes take its shapes | Accepted | 2026-12-19 |
+| [0056](0056-admin-dark-theme-and-shapes-follow-a-plum-keycap-style.md) | The admin dark theme takes a violet-plum surface palette, and both themes take its shapes | Accepted, amended by 0057 | 2026-12-19 |
+| [0057](0057-admin-theme-chosen-per-browser-by-cookie.md) | Each browser can force the admin theme Light or Dark, kept in a cookie | Accepted | 2026-12-19 |
 
 0035 is a catalogue rather than a single decision: every CI/CD failure the repository has had, with the run ids, the error, the fix commit and how to keep it from coming back. The decisions it led to are recorded in it and, where they have their own ADR, linked.

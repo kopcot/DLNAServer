@@ -1,8 +1,14 @@
+@using Microsoft.AspNetCore.Http
+@inject ILogger<App> Logger
+
 <!DOCTYPE html>
-<html lang="en">
+@* A theme this browser chose is on the root element, so the first paint is already right - ADR 0057.
+   No attribute, and the device's own setting decides. *@
+<html lang="en" data-theme="@_theme">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="@(_theme ?? "light dark")" />
     <base href="/" />
     @* The server's own device icon, served on the admin port so no admin page names the media port. *@
     <link rel="icon" href="/admin/favicon.ico" />
@@ -29,3 +35,21 @@
     <script src="_framework/blazor.web.js"></script>
 </body>
 </html>
+
+@code {
+    private string? _theme;
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    protected override void OnInitialized()
+    {
+        var cookie = HttpContext?.Request.Cookies[AdminTheme.CookieName];
+        _theme = AdminTheme.Forced(cookie);
+
+        if (cookie is not null && _theme is null)
+        {
+            LogThemeCookieIgnored(Logger, cookie);
+        }
+    }
+}

@@ -59,9 +59,13 @@
     --radius-pill: 999px;
 }
 
-/* Every dark value is a token in this one block, so another selector can carry the same theme by repeating it. */
+/*
+    Every dark value is a token, held twice: once for a device that prefers dark, unless this browser chose
+    Light from the menu, and once for a browser that chose Dark whatever its device prefers - ADR 0057.
+    The two blocks must stay identical, and AdminCssDarkThemeTest fails the build when they are not.
+*/
 @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-theme=light]) {
         color-scheme: dark;
         --ink: #eee7ff;
         --heading: var(--sky);
@@ -93,6 +97,41 @@
         --band-glow: 0 0 7px rgb(185 225 250 / 45%);
     }
 }
+
+:root[data-theme=dark] {
+    color-scheme: dark;
+    --ink: #eee7ff;
+    --heading: var(--sky);
+    --muted: #b4aac5;
+    --line: #4a3f61;
+    --edge: #8a74ad;
+    --panel: #231c36;
+    --panel-top: #2b2240;
+    --panel-bottom: #1b172b;
+    --card-edge: #696080;
+    --field: #1d182c;
+    --ground: #0d0b16;
+    --ground-image: radial-gradient(circle at top left, #1f1b29, #0d0b16 45%, #08070d);
+
+    /* The icon's own light blue and amber are the accent and the warning here: on plum they are the readable ones. */
+    --accent: var(--sky);
+    --primary: color-mix(in srgb, var(--sky) 16%, var(--panel-top));
+    --on-primary: var(--sky);
+    --primary-edge: rgb(185 225 250 / 80%);
+    --band: linear-gradient(180deg, rgb(80 55 91 / 82%), rgb(40 29 50 / 90%));
+    --band-ink: var(--ink);
+    --band-edge: var(--sky);
+    --warn: var(--amber);
+
+    --shadow: 0 12px 34px rgb(0 0 0 / 60%), inset 0 1px 0 rgb(255 255 255 / 3.5%);
+    --keycap: inset 0 1px 0 rgb(255 255 255 / 15%), inset 0 -2px 0 rgb(4 2 9 / 52%), 0 3px 0 rgb(4 2 9 / 92%), 0 6px 11px rgb(0 0 0 / 34%);
+    --keycap-pressed: inset 0 1px 0 rgb(255 255 255 / 10%), inset 0 -1px 0 rgb(4 2 9 / 52%), 0 1px 0 rgb(4 2 9 / 92%), 0 2px 4px rgb(0 0 0 / 30%);
+    --glow: 0 0 10px rgb(185 225 250 / 30%);
+    --band-glow: 0 0 7px rgb(185 225 250 / 45%);
+}
+
+/* A browser that chose Light keeps its native controls - scrollbars, pickers - light on a dark device too. */
+:root[data-theme=light] { color-scheme: light; }
 
 * { box-sizing: border-box; }
 
@@ -210,6 +249,17 @@ a { color: var(--accent); }
     border-color: var(--band-edge);
     box-shadow: var(--glow);
     text-shadow: var(--band-glow);
+}
+
+/* The theme switch, the menu's last row: three small keycaps, the chosen one pressed in and wearing the current page's band. */
+.themeswitch form { display: flex; gap: 6px; margin: 12px 10px 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.themeswitch button { flex: 1 1 0; padding: 4px 0; font-size: 13px; }
+.themeswitch button[aria-pressed=true],
+.themeswitch button[aria-pressed=true]:hover {
+    color: var(--band-ink);
+    background: var(--band);
+    border-color: var(--band-edge);
+    box-shadow: var(--keycap-pressed);
 }
 
 .content { flex: 1 1 auto; padding: 32px; max-width: 1160px; }
@@ -1029,6 +1079,9 @@ dl.meta dd { margin: 0; overflow-wrap: anywhere; }
     .sitefoot { display: none; }
 
     .nav a { padding: 11px 16px; }
+    /* A finger-sized target, and the row's own rule is the menu's last line. */
+    .themeswitch form { margin: 6px 16px 12px; }
+    .themeswitch button { padding: 9px 0; }
 
     .content { padding: 18px 14px; }
 

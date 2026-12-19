@@ -1,6 +1,6 @@
 # 0056. The admin dark theme takes a violet-plum surface palette, and both themes take its shapes
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [0057](0057-admin-theme-chosen-per-browser-by-cookie.md)
 - **Date:** 2026-12-19
 - **Amends:** [ADR 0039](0039-admin-colours-and-shape-come-from-the-device-icon.md)
 

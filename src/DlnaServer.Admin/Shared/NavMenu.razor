@@ -1,4 +1,6 @@
+@using Microsoft.AspNetCore.Http
 @inject IUploadAvailability Availability
+@inject NavigationManager Navigation
 
 <ul class="nav">
     <li><NavLink href="/admin" Match="NavLinkMatch.All">Dashboard</NavLink></li>
@@ -17,4 +19,37 @@
        know what this build is. Neither is a place work gets done, so neither belongs above Maintenance. *@
     <li><NavLink href="/admin/help">Help</NavLink></li>
     <li><NavLink href="/admin/about">About</NavLink></li>
+    @* The theme for this browser, after everything else for the same reason as Help and About. A plain form
+       posting to AdminThemeController, which answers with a full page load in the chosen theme - ADR 0057. *@
+    <li class="themeswitch">
+        <form method="post" action="/admin/theme" aria-label="Theme">
+            <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+            <button type="submit" name="theme" value="@AdminTheme.FollowSystem" aria-pressed="@AriaPressed(null)">System</button>
+            <button type="submit" name="theme" value="@AdminTheme.Light" aria-pressed="@AriaPressed(AdminTheme.Light)">Light</button>
+            <button type="submit" name="theme" value="@AdminTheme.Dark" aria-pressed="@AriaPressed(AdminTheme.Dark)">Dark</button>
+        </form>
+    </li>
 </ul>
+
+@code {
+    private string? _theme;
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    // The page this menu is on, so choosing a theme comes back to it.
+    private string ReturnUrl => "/" + Navigation.ToBaseRelativePath(Navigation.Uri);
+
+    protected override void OnInitialized()
+    {
+        _theme = AdminTheme.Forced(HttpContext?.Request.Cookies[AdminTheme.CookieName]);
+    }
+
+    // A string, because Blazor drops an aria-pressed bound to false instead of writing "false".
+    private string AriaPressed(string? theme)
+    {
+        return _theme == theme
+            ? "true"
+            : "false";
+    }
+}

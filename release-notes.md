@@ -10,7 +10,9 @@ worth telling you about is added to the version it belongs to.
 
 ## 2.3
 
-**The admin pages have a new look.** In the dark theme they sit on a deep violet-plum background with the icon's light blue for headings and links; in both themes cards have a soft gradient, the labels above figures and over table columns are set in small spaced capital letters, and buttons look like keys that press down when clicked. The light theme keeps its familiar blue colours. Which theme you see still follows your device's light or dark setting.
+**The admin pages have a new look.** In the dark theme they sit on a deep violet-plum background with the icon's light blue for headings and links; in both themes cards have a soft gradient, the labels above figures and over table columns are set in small spaced capital letters, and buttons look like keys that press down when clicked. The light theme keeps its familiar blue colours.
+
+**You can now choose the theme yourself**: *System*, *Light* or *Dark*, at the end of the menu. The choice is kept by that browser only, so a phone and a computer can each have their own; *System* follows your device's setting, as before, and is where every browser starts.
 
 **Every line of `logs/slowQuery.log` now names the server version that wrote it**, a slow command's text is kept in full rather than its first 400 characters, and a slow clean-up or bulk change says how many rows it touched.
 
