@@ -2892,6 +2892,92 @@ namespace DlnaServer.UnitTests.Persistence
                 $"because '{entry}' names the same folder whichever separator it uses");
         }
 
+        private static IEnumerable<TestCaseData> HiddenFileCases()
+        {
+            (string Entry, string Folder, char Separator, string FileName, bool IsVisible)[] cases =
+            [
+                ("Private", "/media/Private", '/', "a.mkv", false),
+                ("Private", "/media/Private/Sub", '/', "a.mkv", false),
+                ("Private", "/media/PrivateL", '/', "a.mkv", true),
+                ("private", "/media/Private", '/', "a.mkv", false),
+                ("secret.mkv", "/media/Films", '/', "secret.mkv", false),
+                ("SECRET.MKV", "/media/Films", '/', "secret.mkv", false),
+                ("secret.mkv", "/media/Films", '/', "secret.mkv.part", true),
+                ("Films/secret.mkv", "/media/Films", '/', "secret.mkv", false),
+                ("Films/secret.mkv", "/media/Other", '/', "secret.mkv", true),
+                ("Films/Private", "/media/Films/Private", '/', "a.mkv", false),
+                ("Films/Private", "/media/Series/Private", '/', "a.mkv", true),
+                ("Films\\Private", "/media/Films/Private", '/', "a.mkv", false),
+                ("/media/Films", "/media/Films", '/', "a.mkv", false),
+                ("/media/Films", "/other/media/Films", '/', "a.mkv", false),
+                ("/media/Films/a.mkv", "/media/Films", '/', "a.mkv", false),
+                ("/media/Films/a.mkv", "/media/Films", '/', "b.mkv", true),
+                ("été", "/media/ÉTÉ", '/', "a.mkv", true),
+                ("ÉTÉ", "/media/ÉTÉ", '/', "a.mkv", false),
+                ("a", "/media/Films", '/', "a\\b.mkv", false),
+                ("b.mkv", "/media/Films", '/', "a\\b.mkv", false),
+                ("Private", "C:\\media\\Private", '\\', "a.mkv", false),
+                ("C:/media/Private", "C:\\media\\Private", '\\', "a.mkv", false),
+                ("media\\a.mkv", "C:\\media", '\\', "a.mkv", false),
+                ("100%_done", "/media/100%_done", '/', "a.mkv", false),
+                ("100%_done", "/media/100xydone", '/', "a.mkv", true),
+            ];
+
+            foreach (var (entry, folder, separator, fileName, isVisible) in cases)
+            {
+                foreach (var isInAFolder in new[] { true, false })
+                {
+                    yield return new TestCaseData(entry, folder, separator, fileName, isInAFolder, isVisible)
+                        .SetArgDisplayNames(entry, $"{folder}{separator}{fileName}", isInAFolder ? "in its folder" : "no folder row");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Pins what an entry hides for the two reads that judge hiding per folder (ADR 0055): exactly what the
+        /// per-file path test hid, including a file whose own name the entry names, a name holding a backslash,
+        /// full and partial paths, either separator and case folded for ASCII only.
+        /// </summary>
+        [TestCaseSource(nameof(HiddenFileCases))]
+        public async Task SearchAndCountByKind_ForAnEntry_HideExactlyWhatThePathTestHides(
+            string entry,
+            string folder,
+            char separator,
+            string fileName,
+            bool isInAFolder,
+            bool expectedVisible)
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var fullPath = $"{folder}{separator}{fileName}";
+            Guid? folderId = null;
+
+            if (isInAFolder)
+            {
+                var stored = await CreateDirectoryRepository(context).AddRangeAsync(
+                    directories: [CreateDirectory(folder, "folder", depth: 2, isSourceRoot: true)],
+                    cancellationToken: CancellationToken.None);
+                folderId = stored[0].PublicId;
+            }
+
+            _ = await CreateRepository(context).AddRangeAsync(
+                files: [CreateFile(fullPath) with { FileName = fileName, DirectoryPublicId = folderId }],
+                cancellationToken: CancellationToken.None);
+            var repository = CreateRepository(context, entry);
+
+            // Act
+            var found = await repository.SearchAsync(
+                new MediaFileSearchRequest { Take = 10 },
+                cancellationToken: CancellationToken.None);
+            var counts = await repository.CountByKindAsync(cancellationToken: CancellationToken.None);
+
+            // Assert
+            found.Any(f => f.FullPath == fullPath).Should().Be(expectedVisible,
+                $"because '{entry}' must leave '{fullPath}' " + (expectedVisible ? "visible" : "hidden") + " in a search");
+            counts.Total.Should().Be(expectedVisible ? 1 : 0,
+                $"because the Dashboard counts exactly the files a search would show, '{fullPath}' under '{entry}' too");
+        }
+
         /// <summary>
         /// The SQL predicate and the in-memory matcher return the same answer for the same entry,
         /// whatever surrounding whitespace or separators it carries.

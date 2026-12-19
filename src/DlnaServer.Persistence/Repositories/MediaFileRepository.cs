@@ -1168,8 +1168,9 @@ namespace DlnaServer.Persistence.Repositories
             var query = ExcludeHidden(_dbContext.Files.AsNoTracking());
 
             // Grouped on the stored MIME, which is what SQL can see; the kind each one maps to is a
-            // dictionary lookup in DlnaMimeCatalog and cannot be translated.
-            var byMime = await query
+            // dictionary lookup in DlnaMimeCatalog and cannot be translated. Every file is read, so hiding is
+            // judged per folder (ADR 0055); the subtitle count below starts from the links and keeps the path test.
+            var byMime = await ExcludeHiddenByDirectory(_dbContext.Files.AsNoTracking())
                 .GroupBy(static f => f.Mime)
                 .Select(static g => new { Mime = g.Key, Count = g.Count() })
                 .TagWith(nameof(MediaFileRepository) + "." + nameof(CountByKindAsync))
@@ -1438,6 +1439,12 @@ namespace DlnaServer.Persistence.Repositories
         private IQueryable<MediaFileEntity> ExcludeHidden(IQueryable<MediaFileEntity> query)
         {
             return HiddenPathQuery.ExcludeHiddenFiles(query, _visibility.HiddenFromListings);
+        }
+
+        // The same files as ExcludeHidden, each folder's path tested once instead of each file's.
+        private IQueryable<MediaFileEntity> ExcludeHiddenByDirectory(IQueryable<MediaFileEntity> query)
+        {
+            return HiddenPathQuery.ExcludeHiddenFilesByDirectory(query, _dbContext.Directories, _visibility.HiddenFromListings);
         }
 
         /// <summary>
@@ -1909,7 +1916,8 @@ namespace DlnaServer.Persistence.Repositories
         {
             ArgumentNullException.ThrowIfNull(request);
 
-            var query = ExcludeHidden(_dbContext.Files.AsNoTracking());
+            // A search with a narrow term reads every file, so hiding is judged per folder (ADR 0055).
+            var query = ExcludeHiddenByDirectory(_dbContext.Files.AsNoTracking());
 
             if (!string.IsNullOrWhiteSpace(request.NameContains))
             {

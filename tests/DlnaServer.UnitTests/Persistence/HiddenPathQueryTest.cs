@@ -6,7 +6,7 @@ namespace DlnaServer.UnitTests.Persistence
     /// The LIKE pattern each hidden-folder entry becomes.
     /// </summary>
     /// <remarks>
-    /// The patterns are pinned as literals, because ADR 0019 keeps the predicate exactly as it is and a
+    /// The patterns are pinned as literals, because ADR 0019, and ADR 0055 after it, keep the patterns exactly as they are and a
     /// changed pattern changes what is hidden.
     /// </remarks>
     [TestFixture]
@@ -25,6 +25,20 @@ namespace DlnaServer.UnitTests.Persistence
             // Assert
             pattern.Should().Be(expected,
                 "because the entry is matched on whole segments with either separator and its wildcards escaped");
+        }
+
+        [TestCase("Private", "Private")]
+        [TestCase("/Films/Private/", "Private")]
+        [TestCase("Films\\secret.mkv", "secret.mkv")]
+        [TestCase("100%_done", "100\\%\\_done")]
+        public void BuildNamePattern_ForAnEntry_IsItsLastSegmentEscaped(string entry, string expected)
+        {
+            // Act
+            var pattern = HiddenPathQuery.BuildNamePattern(entry);
+
+            // Assert
+            pattern.Should().Be(expected,
+                "because only a file named like the entry's last segment can end a match inside its own name");
         }
 
         [TestCase("")]

@@ -1,6 +1,6 @@
 # 0019. The SQL exclusion predicate stays as it is
 
-- **Status:** Accepted
+- **Status:** Superseded by [0055](0055-scan-wide-reads-judge-hiding-per-folder.md)
 - **Date:** 2026-09-08
 - **Formerly:** `docs/decisions.md` section 7b, standing decision 19
 

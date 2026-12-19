@@ -44,6 +44,9 @@ namespace DlnaServer.Persistence.Repositories
 
         private const string PosixSeparator = "/";
 
+        // A name holding a literal backslash; EF Core 9 cannot translate string.Contains(char) for SQLite.
+        private const string NameWithBackslashPattern = "%" + LikeEscape + LikeEscape + "%";
+
         /// <summary>
         /// Drops every file that is, or lies under, one of the configured excluded folders.
         /// </summary>
@@ -72,6 +75,58 @@ namespace DlnaServer.Persistence.Repositories
                     PosixSeparator + f.FullPath.Replace("\\", PosixSeparator) + PosixSeparator,
                     pattern,
                     LikeEscape));
+            }
+
+            return query;
+        }
+
+        /// <summary>
+        /// Drops exactly the files <see cref="ExcludeHiddenFiles"/> drops, testing each folder's path once
+        /// rather than each file's.
+        /// </summary>
+        /// <remarks>
+        /// A file's path is its folder's path, a separator and its name, so a match lies either inside the
+        /// folder's path - judged once per folder, through a subquery SQLite reads once - or ends on a segment of
+        /// the name. The second needs the name to equal the entry's last segment, or to hold a backslash, which
+        /// the path test turns into a separator; only those files get the full path test, and so does a file
+        /// with no folder. Relies on the indexer storing a file under its own folder with its own name. For the
+        /// scan-wide reads, where the per-file path test was the cost (ADR 0055).
+        /// </remarks>
+        internal static IQueryable<MediaFileEntity> ExcludeHiddenFilesByDirectory(
+            IQueryable<MediaFileEntity> query,
+            IQueryable<MediaDirectoryEntity> directories,
+            IReadOnlyList<string> excludedEntries)
+        {
+            ArgumentNullException.ThrowIfNull(query);
+            ArgumentNullException.ThrowIfNull(directories);
+            ArgumentNullException.ThrowIfNull(excludedEntries);
+
+            for (var index = 0; index < excludedEntries.Count; index++)
+            {
+                if (BuildPattern(excludedEntries[index]) is not { } pattern)
+                {
+                    continue;
+                }
+
+                var namePattern = BuildNamePattern(excludedEntries[index]);
+
+                // Written out rather than calling a helper, for the reason ExcludeHiddenFiles gives. A NOT IN, not
+                // an IN of the visible folders: SQLite answers that one with an index seek per folder.
+                var hiddenDirectoryIds = directories
+                    .Where(d => EF.Functions.Like(
+                        PosixSeparator + d.FullPath.Replace("\\", PosixSeparator) + PosixSeparator,
+                        pattern,
+                        LikeEscape))
+                    .Select(static d => d.Id);
+
+                query = query.Where(f => !(f.DirectoryId != null && hiddenDirectoryIds.Contains(f.DirectoryId.Value))
+                    && !((f.DirectoryId == null
+                            || EF.Functions.Like(f.FileName, namePattern, LikeEscape)
+                            || EF.Functions.Like(f.FileName, NameWithBackslashPattern, LikeEscape))
+                        && EF.Functions.Like(
+                            PosixSeparator + f.FullPath.Replace("\\", PosixSeparator) + PosixSeparator,
+                            pattern,
+                            LikeEscape)));
             }
 
             return query;
@@ -197,6 +252,17 @@ namespace DlnaServer.Persistence.Repositories
             return canonical.Length == 0
                 ? null
                 : $"%{PosixSeparator}{EscapeLikeTerm(canonical)}{PosixSeparator}%";
+        }
+
+        /// <remarks>
+        /// Matches a file name equal to the entry's last segment, with the same case folding as the path test.
+        /// Called only for an entry <see cref="BuildPattern"/> builds a pattern for.
+        /// </remarks>
+        internal static string BuildNamePattern(string entry)
+        {
+            var canonical = PathExclusion.Canonicalise(entry);
+
+            return EscapeLikeTerm(canonical[(canonical.LastIndexOf('/') + 1)..]);
         }
     }
 }

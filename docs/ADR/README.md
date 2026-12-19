@@ -34,7 +34,7 @@ Every standing decision about this server lives here, one file per decision. Thi
 | [0016](0016-mime-inferred-from-the-built-in-catalog.md) | Scanning infers a MIME from the built-in catalog | Accepted | 2026-09-08 |
 | [0017](0017-source-folders-compared-ordinally.md) | `IsUnderFirstFillRoot` compares ordinally | Accepted | 2026-09-08 |
 | [0018](0018-addrangeasync-kept-for-tests.md) | `IMediaFileRepository.AddRangeAsync` is kept | Accepted | 2026-09-08 |
-| [0019](0019-sql-exclusion-predicate-stays.md) | The SQL exclusion predicate stays as it is | Accepted | 2026-09-08 |
+| [0019](0019-sql-exclusion-predicate-stays.md) | The SQL exclusion predicate stays as it is | Superseded by 0055 | 2026-09-08 |
 | [0020](0020-avi-maps-to-video-x-msvideo.md) | `.avi` maps to `video/x-msvideo` | Accepted | 2026-09-08 |
 | [0021](0021-ovecka-shaun-3-is-corrupt-on-disc.md) | `ovecka.shaun.3.avi` is corrupt on disc | Accepted | 2026-09-08 |
 | [0022](0022-manage-on-the-media-port.md) | `/manage` lives on the media port | Accepted | 2026-09-08 |
@@ -70,5 +70,6 @@ Every standing decision about this server lives here, one file per decision. Thi
 | [0052](0052-media-requests-read-a-delivery-record.md) | Media requests read a delivery record of their own | Accepted | 2026-12-01 |
 | [0053](0053-browse-answered-outside-soapcore.md) | Browse is answered outside SoapCore, with SoapCore's bytes | Accepted | 2026-12-01 |
 | [0054](0054-forced-collections-do-not-compact-and-wait-for-a-payload.md) | Forced collections do not compact, and wait for a payload worth collecting | Accepted | 2026-12-02 |
+| [0055](0055-scan-wide-reads-judge-hiding-per-folder.md) | The Dashboard count and the file search judge hiding per folder, with the same result | Accepted | 2026-12-19 |
 
 0035 is a catalogue rather than a single decision: every CI/CD failure the repository has had, with the run ids, the error, the fix commit and how to keep it from coming back. The decisions it led to are recorded in it and, where they have their own ADR, linked.
