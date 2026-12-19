@@ -51,9 +51,10 @@ because a byte total cannot distinguish a cache doing its job from a leak. `POST
 drops every payload and forces one compacting collection: cached payloads above 85 KB live on the large
 object heap, which is reclaimed only on a Gen2 collection and never compacted by default, so clearing
 without collecting would report success and hand nothing back to the operating system. That is the only
-collection that compacts, and only ever on an operator's request.
+collection that asks to compact, and only ever on an operator's request.
 
-**Two collections are forced without an operator, and neither compacts** (ADR 0054). An evicted film is
+**Two collections are forced without an operator, and neither asks to compact** (ADR 0054) - the runtime
+may still compact one on its own heuristics, which is what their `compacted` log value reports. An evicted film is
 released by one blocking collection about a second after the eviction - after the eviction callback has let
 go of the buffer, which is what frees it - once 32 MB of evicted media has piled up since the last gen2, so
 one photo or song no longer pays for a full collection of its own. A processing run that handled 50 files,

@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Tracing;
+using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using DlnaServer.Core.Configuration;
@@ -725,6 +728,12 @@ namespace DlnaServer.IntegrationTests
                 "because a collection that throws after collecting must still clear the flag every later one waits on");
         }
 
+        /// <summary>
+        /// What the code controls is what it asks the runtime for, so that is what is asserted: a forced collection with no
+        /// compaction requested and no large-object-heap compaction pending. Whether the collection compacted is the
+        /// runtime's choice: a sweep-only request still compacts when its own heuristics find the heap fragmented
+        /// (ADR 0054, decisions.md 7b).
+        /// </summary>
         [Test]
         public async Task Evict_ForcingACollection_DoesNotCompact()
         {
@@ -734,18 +743,25 @@ namespace DlnaServer.IntegrationTests
             using var cache = CreateCache(fileCache: new FileCacheOptions(), logger: loggerFactory.CreateLogger<ServedFileCache>());
             var path = Path.Combine(_root, "film.mkv");
             await WaitForNoEvictionCollectionAsync();
+            using var collections = new InducedCollectionListener();
+            GCSettings.LargeObjectHeapCompactionMode.Should().Be(GCLargeObjectHeapCompactionMode.Default,
+                "because a large-object-heap compaction left pending by earlier code would be charged to this collection");
             _ = StoreFilm(cache, path, sizeInBytes: (int)ServedFileCache.EvictedBytesPerCollection);
 
             // Act
             cache.Evict(path);
-            var hasLogged = await WaitUntilAsync(
-                condition: () => logs.Entries.Any(static e => e.EventId.Id == 10),
+            var hasCollected = await WaitUntilAsync(
+                condition: () => logs.Entries.Any(static e => e.EventId.Id == 10) && collections.HasEnded,
                 timeout: TimeSpan.FromSeconds(15));
 
             // Assert
-            hasLogged.Should().BeTrue("because a forced eviction collection logs its pause and whether it compacted");
-            logs.Entries.Single(static e => e.EventId.Id == 10).Message.Should().Contain("compacted False",
-                "because a dead film's region is returned without compacting, which would slide every live film (ADR 0054)");
+            hasCollected.Should().BeTrue("because a forced eviction collection logs its pause and the runtime reports it ending");
+            collections.Reasons.Should().OnlyContain(static r => r == InducedCollectionListener.InducedReason,
+                "because the collection must be forced without asking for compaction, which would slide every live film (ADR 0054)");
+            collections.CompactMechanisms.Should().NotBeEmpty(
+                "because every heap reports the mechanisms a full collection used, so an empty list means none was read");
+            collections.CompactMechanisms.Should().NotContain(static m => (m & InducedCollectionListener.LohForcedMechanism) != 0,
+                "because the collection must not compact the large object heap, which only Empty the memory asks for");
         }
 
         [Test]
@@ -908,6 +924,80 @@ namespace DlnaServer.IntegrationTests
             File.WriteAllBytes(path, new byte[sizeInBytes]);
 
             return path;
+        }
+
+        /// <summary>
+        /// Records the runtime's own report of every forced full collection while it lives: the reason it was started
+        /// with, and per heap the compaction mechanism the collector chose. Event ids, payloads and values are the
+        /// runtime's GC events (<c>GCStart_V2</c>, <c>GCPerHeapHistory_V3</c>, <c>GCEnd_V1</c>) and its
+        /// <c>gc_reason</c> and <c>gc_heap_compact_reason</c> enums.
+        /// </summary>
+        private sealed class InducedCollectionListener : EventListener
+        {
+            /// <summary><c>reason_induced</c>: forced, compaction left to the runtime.</summary>
+            public const uint InducedReason = 1;
+
+            /// <summary><c>1 &lt;&lt; compact_loh_forced</c>.</summary>
+            public const uint LohForcedMechanism = 1u << 3;
+
+            private const string RuntimeEventSourceName = "Microsoft-Windows-DotNETRuntime";
+            private const EventKeywords GCKeyword = (EventKeywords)0x1;
+            private const int GCStartEventId = 1;
+            private const int GCEndEventId = 2;
+            private const int GCPerHeapHistoryEventId = 204;
+
+            // reason_induced_compacting and reason_induced_aggressive: the other ways GC.Collect can be asked.
+            private const uint InducedCompactingReason = 10;
+            private const uint InducedAggressiveReason = 17;
+
+            private readonly ConcurrentQueue<uint> _reasons = new();
+            private readonly ConcurrentQueue<uint> _compactMechanisms = new();
+            private int _isInsideInducedCollection;
+            private int _hasEnded;
+
+            public IReadOnlyCollection<uint> Reasons => _reasons;
+
+            public IReadOnlyCollection<uint> CompactMechanisms => _compactMechanisms;
+
+            public bool HasEnded => Volatile.Read(ref _hasEnded) != 0;
+
+            protected override void OnEventSourceCreated(EventSource eventSource)
+            {
+                if (eventSource.Name == RuntimeEventSourceName)
+                {
+                    EnableEvents(eventSource, EventLevel.Informational, GCKeyword);
+                }
+            }
+
+            protected override void OnEventWritten(EventWrittenEventArgs eventData)
+            {
+                switch (eventData.EventId)
+                {
+                    case GCStartEventId:
+                        var reason = ReadUInt32(eventData, "Reason");
+                        var isInduced = reason is InducedReason or InducedCompactingReason or InducedAggressiveReason
+                            && ReadUInt32(eventData, "Depth") == (uint)GC.MaxGeneration;
+                        Volatile.Write(ref _isInsideInducedCollection, isInduced ? 1 : 0);
+
+                        if (isInduced)
+                        {
+                            _reasons.Enqueue(reason);
+                        }
+
+                        break;
+                    case GCPerHeapHistoryEventId when Volatile.Read(ref _isInsideInducedCollection) != 0:
+                        _compactMechanisms.Enqueue(ReadUInt32(eventData, "CompactMechanisms"));
+                        break;
+                    case GCEndEventId when Volatile.Read(ref _isInsideInducedCollection) != 0:
+                        Volatile.Write(ref _hasEnded, 1);
+                        break;
+                }
+            }
+
+            private static uint ReadUInt32(EventWrittenEventArgs eventData, string payloadName)
+            {
+                return Convert.ToUInt32(eventData.Payload![eventData.PayloadNames!.IndexOf(payloadName)]);
+            }
         }
 
         // Throws for one event only, so storing and evicting still log normally and only that line fails.

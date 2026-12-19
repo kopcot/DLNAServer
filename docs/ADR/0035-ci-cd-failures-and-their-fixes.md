@@ -29,6 +29,7 @@ The durable rules these failures produced, each recorded where it lives:
 | A transitive advisory is fixed by pinning the package by hand, never by merging a Dependabot pin across a major version | 16, 17, 24 | [development.md](../development.md), "The two hard rules" |
 | Every SHA-pinned action carries its exact `# vX.Y.Z` comment | 18 | the workflows themselves |
 | The base images are named by tag, never by digest, so a .NET runtime patch reaches the next build without a commit | 21 | [0037](0037-base-images-by-tag-not-digest.md) |
+| A test asserts what the code asks the runtime for, never what the runtime may decide - `compacting: false` does not stop a collection compacting | 25 | [decisions.md](../decisions.md) 7b |
 
 ## Consequences
 
@@ -265,7 +266,16 @@ Each is recorded in [decisions.md](../decisions.md) section 7, *CI and release t
 - **Fix:** the commit *Pin System.Text.Json to 10.0.16 to clear two high advisories, and bump the Host to 2.2.1219 so the fixed image is released* (2026-12-19) - `System.Text.Json` 10.0.16 pinned in `Directory.Packages.props` through central transitive pinning, as entry 17 pinned `System.Security.Cryptography.Xml`; every lock file regenerated with `--force-evaluate`. Persistence and the projects above it moved from the 9.0.23 that EF Core resolved to 10.0.16 too, with `System.IO.Pipelines` and `System.Text.Encodings.Web` following; the 10.0.16 package carries a `net8.0` asset. The NuGet half of #76-#79 was applied by hand in the commits after it, with every lock file regenerated.
 - **Prevent / detect:** `vulnerability-audit.yml` in the nightly saw it first, as in entry 17. Fix by pinning the transitive package, never by suppressing NU1903 or ignoring the finding in Trivy.
 
-## Run index - 110 failed runs
+### 25. A test asserted that a forced collection did not compact - the runtime's choice, not the code's
+
+- **Workflow / job:** `Full test suite` -> `Build and test (ubuntu-latest)`, `Test` step
+- **Runs:** 2026-12-04, 47261873784, and 2026-12-07, 47820781919, both on `4343718`; the nightlies between them on the same commit passed. From 2026-12-10 entry 24 failed restore before any test ran.
+- **Error:** `Evict_ForcingACollection_DoesNotCompact`: `Expected logs.Entries.Single(static e => e.EventId.Id == 10).Message "Forced a garbage collection for evicted media: paused 18.1 ms, compacted True, managed heap 65 MB -> 23 MB, ..." to contain "compacted False"`
+- **Root cause:** the test asserted `GCMemoryInfo.Compacted`, a GC-wide outcome. `GC.Collect(..., compacting: false)` only declines to force compaction: the runtime starts the collection with reason `Induced` rather than `InducedCompacting` and then decides as for any full collection, compacting when its heuristics find the heap fragmented - which a suite that has already allocated a lot can leave it. A fragmented heap built on purpose made the same collection report `compacted True` with reason `Induced` and mechanism `compact_high_frag` three times in three (history 6zzk). The production code was right; ADR 0054 now says the code never requests compaction rather than that the collection never compacts.
+- **Fix:** the commit *Assert what a forced collection asks the runtime for, not whether the runtime chose to compact* (2026-12-19) - the test reads the runtime's own GC events through an `EventListener` and asserts the start reason is `Induced` and no heap reports `compact_loh_forced`. Changing the production call to `compacting: true`, or setting `CompactOnce` before it, turns it red.
+- **Prevent / detect:** assert what the code controls, never what the runtime may decide; decisions.md 7b carries the trap.
+
+## Run index - 112 failed runs
 
 | Entry | Runs |
 | --- | --- |
@@ -289,5 +299,6 @@ Each is recorded in [decisions.md](../decisions.md) section 7, *CI and release t
 | 22 | 46138930847, 46183061900, 46183061871, 46183480259, 46186691995 |
 | 23 | 45448965833, 45449153235, 46183687580, 46183730447, 46187265300, 46187538021, 46190973904, 46190973907, 46191130999, 46191131004, 46191228583, 46191228641, 46191633659, 46191633690, 46191973683, 46191973692, 46193985777, 46193985778 |
 | 24 | 48605827272, 48852592238, 49004864110, 49137130540, 49358554391, 49663571261, 49812602742, 50017150872, 50262278831, 50467278773, 49601722651, 49601743407, 49602358673, 49602358926, 49602792026, 49602792077 |
+| 25 | 47261873784, 47820781919 |
 
 Entries 11, 19 and 20 have no failed run. Run 35789559743 failed on two causes and is counted under both 3 and 7.
