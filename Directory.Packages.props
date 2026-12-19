@@ -39,6 +39,7 @@
       Serilog.AspNetCore -> Serilog.Settings.Configuration -> Microsoft.Extensions.DependencyModel ->
       System.Text.Json, and the version that chain resolves (10.0.0) carries the High-severity advisories
       GHSA-jhxf-6qff-p2jg and GHSA-mr7c-36pq-2g89, fixed in 10.0.16. Pinned the same way as the package above.
+      EF Core's 9.0.23 (outside both advisories' ranges) is lifted with it; EF Core Sqlite declares >= 9.0.23.
     -->
     <PackageVersion Include="System.Text.Json" Version="10.0.16" />
     <PackageVersion Include="Xabe.FFmpeg" Version="6.0.2" />

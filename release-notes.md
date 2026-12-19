@@ -12,6 +12,12 @@ worth telling you about is added to the version it belongs to.
 
 **Security fix.** A library the server's logging depends on had two known high-severity security problems. It is updated, and the update ships inside the server itself, so pulling the image or installing the archive is all it takes - the .NET runtime on the NAS needs no change for it.
 
+**A `config.json` that fails validation is reported once per edit**, where the same error used to be written to the log every time the server read its settings. The log now also says when the file passes validation again.
+
+**An edit to `appsettings.json` now takes effect at the next restart** - `AllowedHosts` and the logging levels in it among them, where some of it used to apply while the server ran. `config.json`, which the Settings page writes, still applies without one.
+
+Upgrading costs nothing: the index is kept and no rescan is needed.
+
 ## 2.1
 
 **Very large photographs now get a preview, and new video previews are made faster.** A JPEG or WebP photo of more than 24 megapixels - a panorama, a 48 MP phone shot - used to be skipped for good; an ordinary (baseline) JPEG or a lossy WebP of that size is now previewed, because it is read at the preview's size rather than in full. A progressive JPEG, a PNG and other formats of that size are still skipped, as before. A photo the server had already skipped gets its preview once you rebuild its previews: *Rebuild previews* on the photo's own page or its folder's, or *Rebuild all previews* on *Maintenance*. A new video's or song cover's preview is now shrunk by ffmpeg before it is saved, which makes it quicker and avoids writing a large temporary picture next to your media; previews made from now on may differ from older ones by a pixel. Existing previews are kept.
@@ -35,10 +41,6 @@ Both can also be done from the admin pages: *Allow the next scan to remove them*
 **A page opened right after saving the settings now shows what you saved**, where it could briefly show the previous values, and if the server cannot apply a save the Settings page now says so instead of *Saved*.
 
 **A mistake made editing `config.json` by hand no longer wipes your settings while the server runs.** If the file no longer reads as JSON, or is missing for a moment when the server notices the change, the server keeps the settings it had and says so in the log, instead of dropping back to its defaults - which took your media folders off your televisions until the file was fixed. The Settings page was not affected.
-
-**A `config.json` that fails validation is reported once per edit**, where the same error used to be written to the log every time the server read its settings. The log now also says when the file passes validation again.
-
-**An edit to `appsettings.json` now takes effect at the next restart** - `AllowedHosts` and the logging levels in it among them, where some of it used to apply while the server ran. `config.json`, which the Settings page writes, still applies without one.
 
 **MikroTik: the router's restarts of a crashed server are limited.** The script now limits the router to 5 restarts within 10 minutes, where before it left that limit to the router's undocumented defaults; MikroTik does not document what happens after that. A router set up with the earlier script takes it with a re-import, or with the `/container/set` line in `deploy/docker-compose/3-MikroTik-hAP-be3-Media/README.md`, under *After a crash or a router reboot*; like the rest of the MikroTik setup, it has not been tried on a router yet.
 
