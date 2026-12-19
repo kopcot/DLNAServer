@@ -371,7 +371,7 @@
         "type": "Project",
         "dependencies": {
           "DlnaServer.Core": "[1.1.1202, )",
-          "DlnaServer.Persistence": "[1.1.1201, )"
+          "DlnaServer.Persistence": "[1.1.1219, )"
         }
       },
       "dlnaserver.core": {

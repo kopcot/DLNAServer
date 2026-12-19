@@ -64,10 +64,12 @@ namespace DlnaServer.Persistence.Repositories
                 }
             }
 
-            var mediaByDirectory = (await _dbContext.Files
+            // From the folders, not the files: a file's optional folder made EF test every file against the
+            // whole list, about 440 ms per scan on the NAS, where this seeks each listed folder and its files.
+            var mediaByDirectory = (await _dbContext.Directories
                 .AsNoTracking()
-                .Where(f => f.Directory != null && directories.Contains(f.Directory.FullPath))
-                .Select(static f => new { f.Id, f.FileName, f.Mime, Directory = f.Directory!.FullPath })
+                .Where(d => directories.Contains(d.FullPath))
+                .SelectMany(static d => d.Files, static (d, f) => new { f.Id, f.FileName, f.Mime, Directory = d.FullPath })
                 .TagWith(nameof(SubtitleRepository) + "." + nameof(SyncAutomaticAsync))
                 .ToListAsync(cancellationToken))
                 .GroupBy(static f => f.Directory, StringComparer.Ordinal)

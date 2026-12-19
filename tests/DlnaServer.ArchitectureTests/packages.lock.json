@@ -444,7 +444,7 @@
         "type": "Project",
         "dependencies": {
           "DlnaServer.Core": "[1.1.1202, )",
-          "DlnaServer.Persistence": "[1.1.1201, )"
+          "DlnaServer.Persistence": "[1.1.1219, )"
         }
       },
       "dlnaserver.core": {
@@ -457,7 +457,7 @@
           "DlnaServer.Admin": "[2.0.1202, )",
           "DlnaServer.Core": "[1.1.1202, )",
           "DlnaServer.Media": "[1.1.1202, )",
-          "DlnaServer.Persistence": "[1.1.1201, )",
+          "DlnaServer.Persistence": "[1.1.1219, )",
           "DlnaServer.Upnp": "[1.1.1201, )",
           "Microsoft.Extensions.Caching.Memory": "[10.0.15, )",
           "Serilog.AspNetCore": "[10.0.0, )",

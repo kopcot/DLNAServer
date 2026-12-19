@@ -61,6 +61,59 @@ namespace DlnaServer.UnitTests.Persistence
         }
 
         /// <summary>
+        /// Reads the media of exactly the folders the scan reported and their parents: a folder whose name only
+        /// starts like one of them, or that the scan did not report, offers none of its files.
+        /// </summary>
+        [Test]
+        public async Task SyncAutomaticAsync_OverSeveralFolders_MatchesOnlyTheMediaOfTheReportedFoldersAndTheirParents()
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var series = Path.Combine(_films, "Series");
+            var lookalike = _films + "2";
+            var unreported = Path.Combine(_films, "Other");
+            var media = await AddFoldersWithMediaAsync(
+                context,
+                (_films, ["film.mkv"]),
+                (series, ["ep1.mkv", "film.mkv"]),
+                (lookalike, ["film.mkv"]),
+                (unreported, ["film.mkv"]));
+            var subtitles = new SubtitleRepository(context);
+            var seen = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal)
+            {
+                [Path.Combine(_films, "Subs")] = new(["film.de.srt"], StringComparer.Ordinal),
+                [series] = new(["ep1.en.srt", "ep1.fr.srt"], StringComparer.Ordinal),
+            };
+
+            // Act
+            var (added, _) = await subtitles.SyncAutomaticAsync(
+                fileNamesByDirectory: seen,
+                excludedFolders: [],
+                subtitleTypes: _subtitleTypes,
+                isDefinitelyAbsent: static _ => false,
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            var links = await subtitles.GetForFilesAsync(
+                mediaFilePublicIds: [.. media.Values],
+                cancellationToken: CancellationToken.None);
+            var linked = links
+                .SelectMany(l => l.Value.Select(s => $"{s.MediaFileFullPath} <- {s.RelativePath}"))
+                .Order(StringComparer.Ordinal)
+                .ToList();
+            linked.Should().Equal(
+                new[]
+                {
+                    $"{Path.Combine(_films, "film.mkv")} <- Subs/film.de.srt",
+                    $"{Path.Combine(series, "ep1.mkv")} <- ep1.en.srt",
+                    $"{Path.Combine(series, "ep1.mkv")} <- ep1.fr.srt",
+                }.Order(StringComparer.Ordinal),
+                "because Subs' parent and Series were reported, and Films2 and Films/Other were not");
+            added.Should().Be(3,
+                "because those three links are the whole of what the scan could match");
+        }
+
+        /// <summary>
         /// A manual link replaces the automatic ones even when they still match, so a scan that read the
         /// table before the operator pressed Add cannot leave both sets behind for good.
         /// </summary>
@@ -396,6 +449,52 @@ namespace DlnaServer.UnitTests.Persistence
                 cancellationToken: CancellationToken.None);
 
             return stored[0];
+        }
+
+        private static async Task<Dictionary<string, Guid>> AddFoldersWithMediaAsync(
+            DlnaDbContext context,
+            params (string Folder, string[] FileNames)[] folders)
+        {
+            var directories = new MediaDirectoryRepository(
+                context,
+                new StaticOptionsMonitor<DlnaOptions>(new DlnaOptions()),
+                new FixedFolderVisibility(hiddenFromListings: [], hiddenFromDelivery: []),
+                NullLogger<MediaDirectoryRepository>.Instance);
+            var stored = await directories.AddRangeAsync(
+                directories:
+                [
+                    .. folders.Select(static f => new MediaDirectoryCreateDto
+                    {
+                        FullPath = f.Folder,
+                        Name = Path.GetFileName(f.Folder),
+                        Depth = 1,
+                        IsSourceRoot = true,
+                    }),
+                ],
+                cancellationToken: CancellationToken.None);
+            var folderIds = stored.ToDictionary(static d => d.FullPath, static d => d.PublicId, StringComparer.Ordinal);
+
+            var files = await CreateFileRepository(context).AddRangeAsync(
+                files:
+                [
+                    .. folders.SelectMany(f => f.FileNames.Select(name => new MediaFileCreateDto
+                    {
+                        FullPath = Path.Combine(f.Folder, name),
+                        FileName = name,
+                        Title = Path.GetFileNameWithoutExtension(name),
+                        Extension = ".mkv",
+                        Mime = DlnaMime.VideoXMatroska,
+                        UpnpClass = DlnaItemClass.VideoItem,
+                        SizeInBytes = 1024,
+                        FileCreatedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                        FileModifiedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                        ContentStamp = "1024:638000000000000000",
+                        DirectoryPublicId = folderIds[f.Folder],
+                    })),
+                ],
+                cancellationToken: CancellationToken.None);
+
+            return files.ToDictionary(static f => f.FullPath, static f => f.PublicId, StringComparer.Ordinal);
         }
 
         private static MediaFileRepository CreateFileRepository(DlnaDbContext context)
