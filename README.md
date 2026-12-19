@@ -40,18 +40,24 @@ today keep working. The internals are new.
 
 ## What it looks like
 
-The admin UI, on a made-up library - generated test pictures, tones and colour bars, nothing from a real server.
+The admin UI, on a made-up library - generated test pictures, tones and colour bars, nothing from a real server. Light on the left, dark on the right; the System / Light / Dark buttons at the end of the menu choose, and each browser keeps its own choice.
 
-| | |
+| Light | Dark |
 | --- | --- |
-| [![Library](docs/screenshots/library.png)](docs/screenshots/library.png) | [![Dashboard](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png) |
-| **Library** - the newest files, with a preview, the kind and a subtitles badge on each | **Dashboard** - uptime, memory, the served-bytes cache and what the library holds |
-| [![A film's page](docs/screenshots/preview.png)](docs/screenshots/preview.png) | [![Subtitle files on a film's page](docs/screenshots/preview-subtitles.png)](docs/screenshots/preview-subtitles.png) |
-| **A file's page** - play it in the browser, step through the folder, see everything read from it | **Its audio tracks and subtitle files** - found by name, or added, removed and relabelled by hand |
-| [![Search files](docs/screenshots/search.png)](docs/screenshots/search.png) | [![Settings](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
-| **Search files** - every filter optional, here *with subtitles* | **Settings** - most changes apply as soon as you save |
-
-On a phone the menu folds behind a button: [phone menu](docs/screenshots/phone-menu.png).
+| [![Dashboard, light](docs/screenshots/dashboard-light.png)](docs/screenshots/dashboard-light.png) | [![Dashboard, dark](docs/screenshots/dashboard-dark.png)](docs/screenshots/dashboard-dark.png) |
+| **Dashboard** - uptime, memory, the served-bytes cache and what the library holds | |
+| [![Library, light](docs/screenshots/library-light.png)](docs/screenshots/library-light.png) | [![Library, dark](docs/screenshots/library-dark.png)](docs/screenshots/library-dark.png) |
+| **Library** - the newest files, with a preview, the kind and a subtitles badge on each | |
+| [![A film's page, light](docs/screenshots/preview-light.png)](docs/screenshots/preview-light.png) | [![A film's page, dark](docs/screenshots/preview-dark.png)](docs/screenshots/preview-dark.png) |
+| **A file's page** - play it in the browser, step through the folder, see everything read from it | |
+| [![Subtitle files on a film's page, light](docs/screenshots/preview-subtitles-light.png)](docs/screenshots/preview-subtitles-light.png) | [![Subtitle files on a film's page, dark](docs/screenshots/preview-subtitles-dark.png)](docs/screenshots/preview-subtitles-dark.png) |
+| **Its audio tracks and subtitle files** - found by name, or added, removed and relabelled by hand | |
+| [![Search files, light](docs/screenshots/search-light.png)](docs/screenshots/search-light.png) | [![Search files, dark](docs/screenshots/search-dark.png)](docs/screenshots/search-dark.png) |
+| **Search files** - every filter optional, here *with subtitles* | |
+| [![Settings, light](docs/screenshots/settings-light.png)](docs/screenshots/settings-light.png) | [![Settings, dark](docs/screenshots/settings-dark.png)](docs/screenshots/settings-dark.png) |
+| **Settings** - most changes apply as soon as you save | |
+| [![The phone menu, light](docs/screenshots/phone-menu-light.png)](docs/screenshots/phone-menu-light.png) | [![The phone menu, dark](docs/screenshots/phone-menu-dark.png)](docs/screenshots/phone-menu-dark.png) |
+| **On a phone** the menu folds behind a button | |
 
 ## Projects
 
