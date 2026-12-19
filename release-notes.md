@@ -12,7 +12,7 @@ worth telling you about is added to the version it belongs to.
 
 **The admin pages have a new look.** In the dark theme they sit on a deep violet-plum background with the icon's light blue for headings and links; in both themes cards have a soft gradient, the labels above figures and over table columns are set in small spaced capital letters, and buttons look like keys that press down when clicked. The light theme keeps its familiar blue colours. Which theme you see still follows your device's light or dark setting.
 
-**`logs/slowQuery.log` now starts each run of the server with a line naming its version**, keeps a slow command's text in full rather than its first 400 characters, and says how many rows a slow change touched.
+**Every line of `logs/slowQuery.log` now names the server version that wrote it**, a slow command's text is kept in full rather than its first 400 characters, and a slow clean-up or bulk change says how many rows it touched.
 
 Upgrading costs nothing: the index is kept and no rescan is needed.
 

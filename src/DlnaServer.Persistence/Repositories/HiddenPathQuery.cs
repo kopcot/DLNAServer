@@ -119,14 +119,17 @@ namespace DlnaServer.Persistence.Repositories
                         LikeEscape))
                     .Select(static d => d.Id);
 
-                query = query.Where(f => !(f.DirectoryId != null && hiddenDirectoryIds.Contains(f.DirectoryId.Value))
-                    && !((f.DirectoryId == null
-                            || EF.Functions.Like(f.FileName, namePattern, LikeEscape)
-                            || EF.Functions.Like(f.FileName, NameWithBackslashPattern, LikeEscape))
-                        && EF.Functions.Like(
-                            PosixSeparator + f.FullPath.Replace("\\", PosixSeparator) + PosixSeparator,
-                            pattern,
-                            LikeEscape)));
+                // The match inside the folder's path, judged once per folder.
+                query = query.Where(f => !(f.DirectoryId != null && hiddenDirectoryIds.Contains(f.DirectoryId.Value)));
+
+                // The match ending on the name: only a file whose name could hold it gets the full path test.
+                query = query.Where(f => !((f.DirectoryId == null
+                        || EF.Functions.Like(f.FileName, namePattern, LikeEscape)
+                        || EF.Functions.Like(f.FileName, NameWithBackslashPattern, LikeEscape))
+                    && EF.Functions.Like(
+                        PosixSeparator + f.FullPath.Replace("\\", PosixSeparator) + PosixSeparator,
+                        pattern,
+                        LikeEscape)));
             }
 
             return query;

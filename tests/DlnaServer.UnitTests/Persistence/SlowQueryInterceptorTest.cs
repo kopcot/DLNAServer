@@ -153,13 +153,52 @@ namespace DlnaServer.UnitTests.Persistence
             await LogSlowNonQueryAsync(
                 logger: logger,
                 commandText: "-- Repo.Method\nDELETE FROM \"Files\"",
-                rowsAffected: 7);
+                rowsAffected: 7,
+                commandSource: CommandSource.ExecuteDelete);
 
             // Assert
             logger.EventIds.Should().Equal([3],
                 "because a statement that returns no rows has its own event, the one that carries the row count");
             logger.Messages[0].Should().Contain("7 row(s) affected: -- Repo.Method DELETE",
                 "because the count SQLite reported says how much a slow bulk statement had to touch");
+        }
+
+        [Test]
+        public async Task NonQueryExecutedAsync_ARawVacuum_LogsNoRowCount()
+        {
+            // Arrange
+            var logger = new RecordingLogger();
+
+            // Act
+            await LogSlowNonQueryAsync(
+                logger: logger,
+                commandText: "-- IndexMaintenance.TryVacuumAsync\nVACUUM;",
+                rowsAffected: 3,
+                commandSource: CommandSource.ExecuteSqlRaw);
+
+            // Assert
+            logger.EventIds.Should().Equal([1],
+                "because SQLite reports the previous statement's count for a VACUUM, which says nothing about it");
+            logger.Messages[0].Should().NotContain("row(s) affected",
+                "because a count that belongs to another statement would send the reader after the wrong one");
+        }
+
+        [Test]
+        public async Task NonQueryExecutedAsync_ANegativeCount_LogsNoRowCount()
+        {
+            // Arrange
+            var logger = new RecordingLogger();
+
+            // Act
+            await LogSlowNonQueryAsync(
+                logger: logger,
+                commandText: "-- Repo.Method\nDELETE FROM \"Files\"",
+                rowsAffected: -1,
+                commandSource: CommandSource.ExecuteDelete);
+
+            // Assert
+            logger.EventIds.Should().Equal([1],
+                "because -1 is the provider saying it has no count, not a count of minus one row");
         }
 
         [Test]
@@ -170,7 +209,11 @@ namespace DlnaServer.UnitTests.Persistence
             var commandText = "-- Repo.SearchAsync\nSELECT " + new string('c', 6_300) + " WHERE \"f\".\"Name\" LIKE @p";
 
             // Act
-            await LogSlowNonQueryAsync(logger: logger, commandText: commandText, rowsAffected: 0);
+            await LogSlowNonQueryAsync(
+                logger: logger,
+                commandText: commandText,
+                rowsAffected: 0,
+                commandSource: CommandSource.ExecuteUpdate);
 
             // Assert
             logger.Messages[0].Should().EndWith("WHERE \"f\".\"Name\" LIKE @p",
@@ -185,7 +228,11 @@ namespace DlnaServer.UnitTests.Persistence
             var commandText = "-- Repo.Method\nINSERT " + new string('v', 9_000);
 
             // Act
-            await LogSlowNonQueryAsync(logger: logger, commandText: commandText, rowsAffected: 500);
+            await LogSlowNonQueryAsync(
+                logger: logger,
+                commandText: commandText,
+                rowsAffected: 500,
+                commandSource: CommandSource.ExecuteDelete);
 
             // Assert
             var logged = logger.Messages[0][(logger.Messages[0].IndexOf("-- Repo.Method", StringComparison.Ordinal))..];
@@ -194,11 +241,12 @@ namespace DlnaServer.UnitTests.Persistence
                 .And.EndWith("vvv...", "because the cut is at the end, keeping the tag and the statement's start");
         }
 
-        // A threshold of 50 ms and an 80 ms non-query, reported the way ExecuteUpdate and ExecuteDelete report.
+        // A threshold of 50 ms and an 80 ms non-query, reported the way a non-query from commandSource reports.
         private static async Task LogSlowNonQueryAsync(
             RecordingLogger logger,
             string commandText,
-            int rowsAffected)
+            int rowsAffected,
+            CommandSource commandSource)
         {
             var options = new DlnaOptions();
             options.Database.SlowQueryThresholdInMilliseconds = 50;
@@ -219,7 +267,7 @@ namespace DlnaServer.UnitTests.Persistence
                 logParameterValues: false,
                 startTime: DateTimeOffset.UtcNow,
                 duration: TimeSpan.FromMilliseconds(80),
-                commandSource: CommandSource.ExecuteDelete);
+                commandSource: commandSource);
 
             _ = await interceptor.NonQueryExecutedAsync(
                 command: command,

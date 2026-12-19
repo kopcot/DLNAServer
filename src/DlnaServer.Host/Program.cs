@@ -192,11 +192,6 @@ namespace DlnaServer.Host
                     {
                         // Every start, so a log read after a deploy says which build wrote each line.
                         LogStarting(app.Logger, ProductVersion(), RuntimeInformation.FrameworkDescription);
-                        var database = app.Services.GetRequiredService<IOptionsMonitor<DlnaOptions>>().CurrentValue.Database;
-                        WriteSlowQueryLogHeader(
-                            app.Services.GetRequiredService<ILoggerFactory>(),
-                            ProductVersion(),
-                            database.SlowQueryThresholdInMilliseconds);
 
                         await app.RunAsync();
                     }
@@ -291,33 +286,6 @@ namespace DlnaServer.Host
         internal static string[] WithoutDefaultSourceWatches(string[] args)
         {
             return [DefaultSourcesReloadOffArgument, .. args];
-        }
-
-        /// <summary>
-        /// Writes the build and the process start into <c>slowQuery.log</c>, once per host start.
-        /// </summary>
-        /// <remarks>
-        /// That file holds nothing else, so without this line an entry could not be told to belong to the build
-        /// before a deploy or after it. A restart inside the process writes it again with the same process start.
-        /// </remarks>
-        internal static void WriteSlowQueryLogHeader(
-            ILoggerFactory loggerFactory,
-            string version,
-            int thresholdMilliseconds)
-        {
-            var logger = loggerFactory.CreateLogger(PersistenceServiceCollectionExtensions.SlowQueryLogCategory);
-
-            using var process = System.Diagnostics.Process.GetCurrentProcess();
-            var processStartedUtc = process.StartTime.ToUniversalTime();
-
-            if (thresholdMilliseconds > 0)
-            {
-                LogSlowQueryLogStarted(logger, version, processStartedUtc, thresholdMilliseconds);
-            }
-            else
-            {
-                LogSlowQueryLogOff(logger, version, processStartedUtc);
-            }
         }
 
         // The number the About page shows - the informational version carries the leading zero of MonthDate.
@@ -658,18 +626,10 @@ namespace DlnaServer.Host
                 // evidence stays readable: the reference's dedicated log recorded ~106 slow queries in a
                 // month and that is what identified the Browse query. Interleaved among every other
                 // warning it would be far harder to see.
-                .WriteTo.Logger(static sub => sub
-                    .Filter.ByIncludingOnly(Matching.FromSource(PersistenceServiceCollectionExtensions.SlowQueryLogCategory))
-                    .WriteTo.File(
-                        path: Path.Combine(LogFolderName, "slowQuery.log"),
-                        outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff}] {Message:lj}{NewLine}",
-                        rollingInterval: RollingInterval.Month,
-                        fileSizeLimitBytes: LogFileSizeLimitBytes,
-
-                        // The reference omitted this, so once its monthly file hit the size cap Serilog
-                        // silently stopped writing for the rest of the month.
-                        rollOnFileSizeLimit: true,
-                        retainedFileCountLimit: 5))
+                .WriteTo.Logger(static sub => ConfigureSlowQueryLog(
+                    sub,
+                    Path.Combine(LogFolderName, "slowQuery.log"),
+                    ProductVersion()))
                 // Uploads get their own file for a different reason: it is a security record, not a
                 // diagnostic one. Someone looking at a file that should not be in the media folders needs
                 // to see who sent it, from where and with which browser, without reading it out of
@@ -710,6 +670,34 @@ namespace DlnaServer.Host
             Serilog.Log.Logger = serilog;
 
             return serilog;
+        }
+
+        /// <summary>
+        /// Configures <paramref name="slowQueryLog"/> as <c>slowQuery.log</c>: the slow-query category only, every
+        /// line stamped with <paramref name="version"/>, written to <paramref name="path"/>.
+        /// </summary>
+        /// <remarks>
+        /// The build is on every line rather than in a header, so a file the sink rolls mid-run still says
+        /// which build wrote each entry, and no log level filters the build out while the entries stay.
+        /// </remarks>
+        internal static LoggerConfiguration ConfigureSlowQueryLog(
+            LoggerConfiguration slowQueryLog,
+            string path,
+            string version)
+        {
+            return slowQueryLog
+                .Filter.ByIncludingOnly(Matching.FromSource(PersistenceServiceCollectionExtensions.SlowQueryLogCategory))
+                .Enrich.WithProperty("Version", version)
+                .WriteTo.File(
+                    path: path,
+                    outputTemplate: "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff}] [{Version}] {Message:lj}{NewLine}",
+                    rollingInterval: RollingInterval.Month,
+                    fileSizeLimitBytes: LogFileSizeLimitBytes,
+
+                    // The reference omitted this, so once its monthly file hit the size cap Serilog
+                    // silently stopped writing for the rest of the month.
+                    rollOnFileSizeLimit: true,
+                    retainedFileCountLimit: 5);
         }
 
         /// <summary>

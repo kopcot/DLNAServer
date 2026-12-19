@@ -62,7 +62,7 @@ namespace DlnaServer.Persistence.Interceptors
         {
             ArgumentNullException.ThrowIfNull(eventData);
 
-            Report(eventData, rowsAffected: result);
+            Report(eventData, rowsAffected: CountedRows(eventData, result));
 
             return base.NonQueryExecuted(command, eventData, result);
         }
@@ -77,7 +77,7 @@ namespace DlnaServer.Persistence.Interceptors
         {
             ArgumentNullException.ThrowIfNull(eventData);
 
-            Report(eventData, rowsAffected: result);
+            Report(eventData, rowsAffected: CountedRows(eventData, result));
 
             return base.NonQueryExecutedAsync(command, eventData, result, cancellationToken);
         }
@@ -134,6 +134,15 @@ namespace DlnaServer.Persistence.Interceptors
             {
                 LogSlowQuery(elapsed, thresholdMilliseconds, commandText);
             }
+        }
+
+        // Only ExecuteUpdate and ExecuteDelete report their own rows. SQLite hands VACUUM and ANALYZE the previous
+        // statement's count and PRAGMA optimize -1, and SaveChanges never gets here: it reads its RETURNING clause.
+        private static int? CountedRows(CommandExecutedEventData eventData, int result)
+        {
+            return eventData.CommandSource is CommandSource.ExecuteUpdate or CommandSource.ExecuteDelete && result >= 0
+                ? result
+                : null;
         }
 
         /// <summary>

@@ -2970,12 +2970,25 @@ namespace DlnaServer.UnitTests.Persistence
                 new MediaFileSearchRequest { Take = 10 },
                 cancellationToken: CancellationToken.None);
             var counts = await repository.CountByKindAsync(cancellationToken: CancellationToken.None);
+            var visibleByPath = await HiddenPathQuery.ExcludeHiddenFiles(context.Files.AsNoTracking(), [entry])
+                .Select(static f => f.FullPath)
+                .TagWith("test")
+                .ToListAsync(CancellationToken.None);
+            var visibleByFolder = await HiddenPathQuery
+                .ExcludeHiddenFilesByDirectory(context.Files.AsNoTracking(), context.Directories, [entry])
+                .Select(static f => f.FullPath)
+                .TagWith("test")
+                .ToListAsync(CancellationToken.None);
 
             // Assert
             found.Any(f => f.FullPath == fullPath).Should().Be(expectedVisible,
                 $"because '{entry}' must leave '{fullPath}' " + (expectedVisible ? "visible" : "hidden") + " in a search");
             counts.Total.Should().Be(expectedVisible ? 1 : 0,
                 $"because the Dashboard counts exactly the files a search would show, '{fullPath}' under '{entry}' too");
+            visibleByPath.Should().HaveCount(expectedVisible ? 1 : 0,
+                $"because the per-file path test every listing uses must itself leave '{fullPath}' as expected");
+            visibleByFolder.Should().Equal(visibleByPath,
+                "because the folder form must keep exactly the rows the path test keeps over the same rows (ADR 0055)");
         }
 
         /// <summary>

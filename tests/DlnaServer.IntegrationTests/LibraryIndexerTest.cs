@@ -11,6 +11,7 @@ using DlnaServer.Host.Indexing;
 using DlnaServer.Media;
 using DlnaServer.Persistence;
 using DlnaServer.Persistence.Repositories;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -704,6 +705,40 @@ namespace DlnaServer.IntegrationTests
                 "because a rename inside one folder is the same file and must keep its identifier");
             after.FileName.Should().Be("Burn It Up.mp3", "because the indexed name follows the file");
             after.Title.Should().Be("Burn It Up", "because the title is derived from the new name");
+        }
+
+        /// <summary>
+        /// Pins the invariant the Dashboard count and Search files rely on (ADR 0055): every indexed file's path is its
+        /// folder's path, a separator and its name - after a first fill, a move into a new folder and a rename.
+        /// </summary>
+        [Test]
+        public async Task IndexAsync_AfterAMoveAndARename_StoresEveryFileAsItsFolderPathAndItsName()
+        {
+            // Arrange
+            _ = CreateFile("root.mkv", sizeInBytes: 100);
+            var moving = CreateFile(Path.Combine("music", "moving.mp3"), sizeInBytes: 200);
+            var renaming = CreateFile(Path.Combine("films", "a", "track01.mkv"), sizeInBytes: 300);
+            _ = await IndexAsync();
+
+            var moved = Path.Combine(_mediaRoot, "music", "eng", "moving.mp3");
+            _ = Directory.CreateDirectory(Path.GetDirectoryName(moved)!);
+            File.Move(moving, moved);
+            File.Move(renaming, Path.Combine(_mediaRoot, "films", "a", "Renamed.mkv"));
+
+            // Act
+            _ = await IndexAsync();
+
+            // Assert
+            using var scope = _provider.CreateScope();
+            var rows = await scope.ServiceProvider.GetRequiredService<DlnaDbContext>().Files
+                .Select(static f => new { f.FullPath, f.FileName, FolderPath = f.Directory != null ? f.Directory.FullPath : null })
+                .TagWith("test")
+                .ToListAsync(CancellationToken.None);
+
+            rows.Select(static r => r.FileName).Should().BeEquivalentTo(["root.mkv", "moving.mp3", "Renamed.mkv"],
+                "because the move and the rename each keep their one row");
+            rows.Should().OnlyContain(static r => r.FullPath == r.FolderPath + Path.DirectorySeparatorChar + r.FileName,
+                "because hiding per folder hides the same files as the path test only while this holds for every row");
         }
 
         /// <remarks>

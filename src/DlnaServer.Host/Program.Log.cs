@@ -34,23 +34,7 @@ namespace DlnaServer.Host
             string fieldName,
             string assemblyInformationalVersion);
 
-        // Written into slowQuery.log, under the interceptor's category, so its entries can be attributed to a build.
-        [LoggerMessage(
-            EventId = 5,
-            Level = LogLevel.Information,
-            Message = "ZEN DLNA Server {Version} started, process started {ProcessStartedUtc:yyyy-MM-dd HH:mm:ss} UTC; "
-                + "database commands taking {ThresholdMilliseconds} ms or longer are logged below")]
-        private static partial void LogSlowQueryLogStarted(
-            ILogger logger,
-            string version,
-            DateTime processStartedUtc,
-            int thresholdMilliseconds);
-
-        [LoggerMessage(
-            EventId = 6,
-            Level = LogLevel.Information,
-            Message = "ZEN DLNA Server {Version} started, process started {ProcessStartedUtc:yyyy-MM-dd HH:mm:ss} UTC; "
-                + "slow database commands are not logged, Database.SlowQueryThresholdInMilliseconds is 0")]
-        private static partial void LogSlowQueryLogOff(ILogger logger, string version, DateTime processStartedUtc);
+        // EventIds 5 and 6 are retired, not free: they wrote a once-per-start header into slowQuery.log, which
+        // now carries the build on every line through ConfigureSlowQueryLog.
     }
 }

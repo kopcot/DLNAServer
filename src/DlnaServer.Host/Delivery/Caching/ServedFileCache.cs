@@ -296,8 +296,11 @@ namespace DlnaServer.Host.Delivery.Caching
         /// <remarks>
         /// A gen2 since the tally started - one the runtime made on its own, or the last forced one - has already
         /// freed every payload counted before it, so the tally starts again. Lock-free: the add that reaches the
-        /// threshold and the reset to zero are one compare-and-swap, so each crossing answers due exactly once. An
-        /// add and the gen2 restart can still race, and the worst case there is one payload's bytes not counted.
+        /// threshold and the reset to zero are one compare-and-swap, so each crossing answers due exactly once. The
+        /// gen2 restart is a separate step and can race an add both ways: a payload's bytes can go uncounted, or an
+        /// adder holding the same gen2 count can add onto the tally from before the gen2, cross the threshold and
+        /// ask for one extra collection right after that gen2. Both are rare: the first delays a collection, the
+        /// second adds one.
         /// <para>
         /// <c>internal</c> with the gen2 count passed in, so the threshold is asserted without a collection
         /// happening in the middle of the test.

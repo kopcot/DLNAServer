@@ -9,8 +9,8 @@ namespace DlnaServer.Persistence.Interceptors
         private partial void LogSlowQuery(double elapsedMilliseconds, int thresholdMilliseconds, string commandText);
 
         /// <summary>
-        /// EventId 1's line for a statement that returns no rows - an <c>UPDATE</c>, a <c>DELETE</c>, an
-        /// <c>INSERT</c> batch - with the row count SQLite reported for it.
+        /// EventId 1's line for an <c>ExecuteUpdate</c> or <c>ExecuteDelete</c>, with the row count SQLite reported
+        /// for it. Every other slow command, a <c>SaveChanges</c> batch or a raw <c>VACUUM</c> included, logs EventId 1.
         /// </summary>
         [LoggerMessage(
             EventId = 3,

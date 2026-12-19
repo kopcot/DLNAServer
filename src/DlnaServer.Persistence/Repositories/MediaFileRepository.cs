@@ -1165,8 +1165,6 @@ namespace DlnaServer.Persistence.Repositories
 
         public async Task<LibraryCountsDto> CountByKindAsync(CancellationToken cancellationToken = default)
         {
-            var query = ExcludeHidden(_dbContext.Files.AsNoTracking());
-
             // Grouped on the stored MIME, which is what SQL can see; the kind each one maps to is a
             // dictionary lookup in DlnaMimeCatalog and cannot be translated. Every file is read, so hiding is
             // judged per folder (ADR 0055); the subtitle count below starts from the links and keeps the path test.
@@ -1201,7 +1199,7 @@ namespace DlnaServer.Persistence.Repositories
             }
 
             // Reached through the visible files, as GetLanguagesAsync does, so a hidden folder's links stay hidden.
-            var subtitles = await query
+            var subtitles = await ExcludeHidden(_dbContext.Files.AsNoTracking())
                 .SelectMany(static f => f.SubtitleFiles)
                 .TagWith(nameof(MediaFileRepository) + "." + nameof(CountByKindAsync))
                 .CountAsync(static s => s.Source != SubtitleSource.Removed, cancellationToken);

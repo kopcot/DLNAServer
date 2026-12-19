@@ -854,7 +854,7 @@ namespace DlnaServer.IntegrationTests
             }
 
             // Assert
-            dueByRound.Should().OnlyContain(d => d >= 1 && d <= 8,
+            dueByRound.Should().OnlyContain(static d => d >= 1 && d <= 8,
                 "because 256 MB evicted from eight threads asks for at most one collection per 32 MB, never one per eviction");
         }
 
