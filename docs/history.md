@@ -4134,3 +4134,23 @@ Asked for on 2026-12-19 as "add screenshots from light and dark mode into docume
 - **Size:** each picture quantised to a 256-colour palette with Floyd-Steinberg dithering (Pillow, fast octree), which keeps the colour bars' colours and the dark ground's gradient without banding; median cut shifted the bars' colours and was dropped. 1,777 KB for the fourteen, against 1,192 KB for the seven before; the file pages are the largest, at 216 KB and 264 KB, because the video frame does not compress.
 - **Checked by eye, every picture**, for the machine name, a Windows user name, a scratch path, a LAN address or a real file: none appears. The only path on screen is `C:\DemoMedia`; About is still not among the shots, since it names the machine.
 - No version moves and no release note: `docs/` is in neither the image (`.dockerignore` excludes it) nor the release archive (`publish/` only). `docs/development.md` says how to retake a pair, and `docs/admin-components.md` points to the gallery.
+
+## 6zzo. The search page's language lists judge hiding per folder too, with the same languages offered (2026-12-19, `2.3.1219`)
+
+The open item from 6zzk's slow-query fixes: `GetLanguagesAsync` still tested every file's path against every hidden entry, with one 66 ms entry in the NAS's December log. The maintainer approved applying ADR 0055's folder form to it, on the same condition as before: exactly the same files hidden, and so exactly the same languages offered.
+
+- **Tests first, on the old query.** `MediaFileRepositoryTest.GetLanguagesAsync_ForAnEntry_HidesExactlyWhatThePathTestHides` runs `HiddenFileCases`, the 25 entry-and-file cases of `SearchAndCountByKind_ForAnEntry_HideExactlyWhatThePathTestHides`, each with and without a folder row, through all three sources of a language: an audio track, an embedded subtitle track and a linked subtitle file. All 50 passed on the per-file query before the change.
+- **Then measured, on a throwaway database built from the migrations in the NAS's shape**: 24,563 files in 1,118 folders, 33,201 audio and 17,345 subtitle tracks, 162 subtitle links, the four hidden entries (`.@__thumb`, `@Recycle` and two folders) hiding 138 files whose languages appear nowhere else. 2 MB cache and 8 MB map through `SqlitePragmaInterceptor`, the shapes interleaved, medians of 30 rounds through EF after five warm-ups, on a Windows dev box - synthetic, not NAS numbers. Both shapes returned the same twenty languages.
+
+  | Read | nothing hidden | per-file test | per folder |
+  | --- | --- | --- | --- |
+  | Audio, two runs | 13.8-14.1 ms | 60.4-62.6 ms | 35.3-35.6 ms |
+  | Subtitles, two runs | 13.3-13.4 ms | 42.6-42.7 ms | 29.1-30.0 ms |
+  | Audio, after `ANALYZE` | 14.7 ms | 83.3 ms | 40.4 ms |
+  | Subtitles, after `ANALYZE` | 13.7 ms | 45.1 ms | 31.6 ms |
+
+- **Why the folder form wins here, unlike the subtitle count inside `CountByKindAsync`.** Without statistics SQLite scans the track table and looks up each track's file by rowid, so the per-file test ran once per track, not once per file; the folder form builds each entry's `NOT IN` list once (`LIST SUBQUERY`, `CREATE BLOOM FILTER`) and leaves only the name test per row. After `ANALYZE` the audio list scans `Files` first and still wins. The subtitle count reads 162 links, few enough that four folder subqueries cost more than they save.
+- **The change is one line**: `GetLanguagesAsync` builds its visible files through `ExcludeHiddenByDirectory`. The track subqueries and the union with the linked files are unchanged, and both reads keep their `TagWith`.
+- **Falsifier 4/4**, each mutation of `ExcludeHiddenFilesByDirectory` run alone against the new test: the name arm 5 red, the backslash arm 2, the folder arm 11, the no-folder-row arm 11 - the same counts 6zzk's test gave.
+- ADR 0055 names the third read and drops its reopen condition for it; decisions.md 7b closes the item and owes the next version a release note, since `v2.3.1219` was tagged before this. No project version moves: `DlnaServer.Persistence` and `DlnaServer.UnitTests` are already `1.1.1219`.
+- Checked by the Release build at `-warnaserror` (0 warnings), `dotnet format --verify-no-changes`, and the whole suite on the Windows dev box: 1,925 tests pass (787 unit, 1,082 integration with the unreadable-folder test skipped, 26 architecture, 30 admin UI against local Chrome).

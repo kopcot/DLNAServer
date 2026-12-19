@@ -1124,8 +1124,8 @@ namespace DlnaServer.Persistence.Repositories
             // Querying AudioStreams/SubtitleStreams straight was a fourth, undocumented exception to the
             // one-library rule: a hidden folder's languages still populated the search page's dropdowns,
             // which both tells the operator what is in there and offers a filter that then matches
-            // nothing visible.
-            var visible = ExcludeHidden(_dbContext.Files.AsNoTracking());
+            // nothing visible. SQLite joins a file per track, so hiding is judged per folder (ADR 0055).
+            var visible = ExcludeHiddenByDirectory(_dbContext.Files.AsNoTracking());
 
             var audio = await visible
                 .SelectMany(static f => f.AudioStreams)

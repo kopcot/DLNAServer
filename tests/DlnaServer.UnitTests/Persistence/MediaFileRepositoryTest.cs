@@ -2992,6 +2992,71 @@ namespace DlnaServer.UnitTests.Persistence
         }
 
         /// <summary>
+        /// Pins what an entry hides from the search page's language filters, for the audio tracks, the
+        /// embedded subtitle tracks and the linked subtitle files alike: the same cases, and the same answer,
+        /// as <see cref="SearchAndCountByKind_ForAnEntry_HideExactlyWhatThePathTestHides"/>.
+        /// </summary>
+        [TestCaseSource(nameof(HiddenFileCases))]
+        public async Task GetLanguagesAsync_ForAnEntry_HidesExactlyWhatThePathTestHides(
+            string entry,
+            string folder,
+            char separator,
+            string fileName,
+            bool isInAFolder,
+            bool expectedVisible)
+        {
+            // Arrange
+            await using var context = _database.CreateContext();
+            var fullPath = $"{folder}{separator}{fileName}";
+            Guid? folderId = null;
+
+            if (isInAFolder)
+            {
+                var stored = await CreateDirectoryRepository(context).AddRangeAsync(
+                    directories: [CreateDirectory(folder, "folder", depth: 2, isSourceRoot: true)],
+                    cancellationToken: CancellationToken.None);
+                folderId = stored[0].PublicId;
+            }
+
+            var seed = CreateRepository(context);
+            _ = await seed.AddRangeAsync(
+                files: [CreateFile(fullPath) with { FileName = fileName, DirectoryPublicId = folderId }],
+                cancellationToken: CancellationToken.None);
+            await seed.SaveMetadataAsync(
+                await PublicIdOfAsync(seed, fullPath),
+                new MediaMetadataResult(
+                    [CreateAudio(0, "eng")],
+                    null,
+                    [new SubtitleStreamDto { StreamIndex = 1, Language = "ces" }]),
+                "1024:638000000000000000",
+                CancellationToken.None);
+            var fileId = await context.Files
+                .Where(f => f.FullPath == fullPath)
+                .Select(static f => f.Id)
+                .TagWith("test")
+                .SingleAsync(CancellationToken.None);
+            _ = context.SubtitleFiles.Add(new SubtitleFileEntity
+            {
+                MediaFileId = fileId,
+                RelativePath = "a.fr.srt",
+                Language = "fra",
+                Source = SubtitleSource.Manual,
+            });
+            _ = await context.SaveChangesAsync(CancellationToken.None);
+            var repository = CreateRepository(context, entry);
+
+            // Act
+            var languages = await repository.GetLanguagesAsync(cancellationToken: CancellationToken.None);
+
+            // Assert
+            languages.Audio.Should().Equal(expectedVisible ? ["eng"] : [],
+                $"because '{entry}' must leave the audio language of '{fullPath}' " + (expectedVisible ? "offered" : "hidden"));
+            languages.Subtitle.Should().Equal(expectedVisible ? ["ces", "fra"] : [],
+                $"because '{entry}' must leave the track's and the linked file's language of '{fullPath}' "
+                + (expectedVisible ? "offered" : "hidden"));
+        }
+
+        /// <summary>
         /// The SQL predicate and the in-memory matcher return the same answer for the same entry,
         /// whatever surrounding whitespace or separators it carries.
         /// </summary>
