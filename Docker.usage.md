@@ -276,6 +276,11 @@ publishing the admin port does not publish the management API.
 - **Every page renders once, looks right, then does nothing when clicked.** The Blazor circuit is a
   WebSocket. A proxy that does not forward `Upgrade` leaves the UI dead but visually intact. Caddy's
   `reverse_proxy` handles it; nginx needs `proxy_set_header Upgrade`/`Connection` explicitly.
+- **Every form answers 403 in an older Safari.** A proxy that sets `Referrer-Policy: no-referrer`
+  overrides the server's `same-origin`. A browser that sends no `Sec-Fetch-Site` (Safari before 16.4)
+  then posts `Origin: null`, which the cross-site check refuses, and no browser sends the `Referer` the
+  theme buttons return to, so they go back to the page as it was first rendered. Leave the header to the
+  server, or set it to `same-origin` as the shipped `Caddyfile` does.
 
 ---
 

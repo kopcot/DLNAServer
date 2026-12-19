@@ -41,9 +41,57 @@ namespace DlnaServer.IntegrationTests
             // Arrange
             var marker = "refused-" + Guid.NewGuid().ToString("N");
             var startedUtc = DateTime.UtcNow;
-            using var process = new Process { StartInfo = CreateStartInfo(invalidSubFolderName: "bad/" + marker) };
+            var startInfo = CreateStartInfo(subFolderName: "bad/" + marker);
 
             // Act
+            var (exitCode, standardError) = await RunToExitAsync(startInfo);
+
+            // Assert
+            exitCode.Should().NotBe(0,
+                "because a refused configuration still stops the process with a failure, exactly as before");
+            standardError.Should().Contain(marker,
+                "because the runtime still reports the unhandled exception on standard error");
+            LinesWrittenSince("app*.log", startedUtc).Should().Contain(
+                l => l.Contains(marker, StringComparison.Ordinal),
+                "because app.log is where an operator looks first, and it must name the refused setting");
+            LinesWrittenSince("error*.log", startedUtc).Should().Contain(
+                l => l.Contains("OptionsValidationException", StringComparison.Ordinal),
+                "because error.log keeps every failure, and this one carries the exception that stopped the server");
+            LinesWrittenSince("error*.log", startedUtc).Should().Contain(
+                l => l.Contains(marker, StringComparison.Ordinal),
+                "because error.log must say which setting was refused, not only that something failed");
+        }
+
+        [Test]
+        public async Task Main_WithAPortThatIsNotANumber_WritesTheReasonIntoAppLogAndErrorLogThroughTheFallbackLogger()
+        {
+            // Arrange
+            var marker = "notaport" + Guid.NewGuid().ToString("N");
+            var startedUtc = DateTime.UtcNow;
+            var startInfo = CreateStartInfo(subFolderName: ".@__thumb");
+
+            // Read before the host's own logging is configured, so only the fallback logger can record it.
+            startInfo.Environment["Dlna__Server__Port"] = marker;
+
+            // Act
+            var (exitCode, standardError) = await RunToExitAsync(startInfo);
+
+            // Assert
+            exitCode.Should().NotBe(0,
+                "because a port that does not convert stops the process with a failure");
+            standardError.Should().Contain(marker,
+                "because the runtime still reports the unhandled exception on standard error");
+            LinesWrittenSince("app*.log", startedUtc).Should().Contain(
+                l => l.Contains(marker, StringComparison.Ordinal) && l.Contains("Dlna:Server:Port", StringComparison.Ordinal),
+                "because a failure before the host's logging exists must still name the setting and its value in app.log");
+            LinesWrittenSince("error*.log", startedUtc).Should().Contain(
+                l => l.Contains(marker, StringComparison.Ordinal),
+                "because error.log keeps every failure, this one included");
+        }
+
+        private static async Task<(int ExitCode, string StandardError)> RunToExitAsync(ProcessStartInfo startInfo)
+        {
+            using var process = new Process { StartInfo = startInfo };
             _ = process.Start();
             var standardError = process.StandardError.ReadToEndAsync();
             _ = process.StandardOutput.ReadToEndAsync();
@@ -56,23 +104,10 @@ namespace DlnaServer.IntegrationTests
             catch (OperationCanceledException)
             {
                 process.Kill(entireProcessTree: true);
-                Assert.Fail($"The Host was still running after {ExitTimeout}, so the refused configuration did not stop it.");
+                Assert.Fail($"The Host was still running after {ExitTimeout}, so the bad configuration did not stop it.");
             }
 
-            // Assert
-            process.ExitCode.Should().NotBe(0,
-                "because a refused configuration still stops the process with a failure, exactly as before");
-            (await standardError).Should().Contain(marker,
-                "because the runtime still reports the unhandled exception on standard error");
-            LinesWrittenSince("app*.log", startedUtc).Should().Contain(
-                l => l.Contains(marker, StringComparison.Ordinal),
-                "because app.log is where an operator looks first, and it must name the refused setting");
-            LinesWrittenSince("error*.log", startedUtc).Should().Contain(
-                l => l.Contains("OptionsValidationException", StringComparison.Ordinal),
-                "because error.log keeps every failure, and this one carries the exception that stopped the server");
-            LinesWrittenSince("error*.log", startedUtc).Should().Contain(
-                l => l.Contains(marker, StringComparison.Ordinal),
-                "because error.log must say which setting was refused, not only that something failed");
+            return (process.ExitCode, await standardError);
         }
 
         // Only files written since the run started, read shared: an earlier run's file may still be the newest.
@@ -121,7 +156,7 @@ namespace DlnaServer.IntegrationTests
             }
         }
 
-        private ProcessStartInfo CreateStartInfo(string invalidSubFolderName)
+        private ProcessStartInfo CreateStartInfo(string subFolderName)
         {
             var (mediaPort, adminPort) = FreePorts();
             var startInfo = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
@@ -146,7 +181,7 @@ namespace DlnaServer.IntegrationTests
             startInfo.Environment["Dlna__Server__Port"] = mediaPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
             startInfo.Environment["Dlna__Server__AdminPort"] = adminPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
             startInfo.Environment["Dlna__Library__SourceFolders__0"] = Path.Combine(_root, "media");
-            startInfo.Environment["Dlna__Thumbnails__SubFolderName"] = invalidSubFolderName;
+            startInfo.Environment["Dlna__Thumbnails__SubFolderName"] = subFolderName;
 
             return startInfo;
         }

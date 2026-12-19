@@ -69,6 +69,11 @@ Read the end of `logs/error.log`, or of `logs/app.log`: a server that stops on a
 `config.json` cannot keep is named in it with the reason. The same report still goes to the console. Builds
 from before this change, `2.3.1219` among them, wrote it to the console only.
 
+A refused setting writes that `FTL` entry alone. A background service that fails while starting can be preceded by
+the framework's own `ERR` entry, *Hosting failed to start*, carrying the same exception: one failure, logged twice. A
+failure while the server's services are disposed after it stopped is its own `FTL` entry, *Disposing the server's
+services failed after it stopped*.
+
 ## A setting was changed and nothing happened
 
 Most settings apply without a restart. The ones that do not say so on the Settings page - `Upload.Enabled`

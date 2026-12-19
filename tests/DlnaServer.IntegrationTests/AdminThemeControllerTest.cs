@@ -184,6 +184,29 @@ namespace DlnaServer.IntegrationTests
                 "because only a page on this server's own origin and port may decide where the browser goes");
         }
 
+        [TestCase("[::1]:26853", "http://[::1]:26853/admin/settings?page=2", "/admin/settings?page=2")]
+        [TestCase("nas.local:26853", "HTTP://NAS.LOCAL:26853/admin/library", "/admin/library")]
+        [TestCase("nas.local:80", "http://nas.local/admin/library", ReturnUrl)]
+        [TestCase("nas.local", "http://nas.local:80/admin/library", ReturnUrl)]
+        public void Choose_RefererAgainstTheRequestsHost_IsFollowedOnlyWhenTheOriginTextMatches(
+            string host,
+            string referer,
+            string expectedLocation)
+        {
+            // Arrange
+            var controller = CreateController();
+            controller.Request.Host = new HostString(host);
+            controller.Request.Headers.Referer = referer;
+
+            // Act
+            _ = controller.Choose(theme: AdminTheme.Dark, returnUrl: ReturnUrl);
+
+            // Assert
+            controller.Response.Headers.Location.ToString().Should().Be(expectedLocation,
+                "because an IPv6 host and a scheme or host in capitals are the same origin, while an explicit default "
+                + "port on one side only does not match as text and falls back to the form's address");
+        }
+
         [TestCase("/admin/../manage/stop")]
         [TestCase("/admin/%2e%2e/manage")]
         [TestCase("/manage/stop")]

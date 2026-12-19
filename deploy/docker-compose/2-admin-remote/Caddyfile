@@ -37,7 +37,10 @@
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
-		Referrer-Policy "no-referrer"
+		# same-origin, the value the server sends itself: no-referrer makes a browser without Sec-Fetch-Site
+		# (Safari before 16.4) post Origin: null, which the server refuses as cross-site, and it takes away
+		# the Referer the theme buttons return to. Still no referrer leaves this origin.
+		Referrer-Policy "same-origin"
 		-Server
 	}
 

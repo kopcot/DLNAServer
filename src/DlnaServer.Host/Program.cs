@@ -1,4 +1,5 @@
 ﻿using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using DlnaServer.Admin;
 using DlnaServer.Core.Configuration;
@@ -182,7 +183,7 @@ namespace DlnaServer.Host
             // the database file can safely be deleted. The initializer clears it once it has acted.
             var databaseResetSignal = new DatabaseResetSignal();
 
-            // Set by the catch around the host's run, so the catch around the loop does not log the same exception again.
+            // Set by the catches around the host's run and its disposal, so the catch around the loop does not log it again.
             // Both rethrow: the exit code and the report on standard error stay what the runtime makes of it.
             var isStopLogged = false;
 
@@ -195,13 +196,16 @@ namespace DlnaServer.Host
                     // The previous host disposed its logger; None tells a failure below that this one has none yet.
                     Serilog.Log.Logger = Serilog.Core.Logger.None;
 
-                    await using (var app = BuildApplication(args, restartSignal, databaseResetSignal))
+                    var app = BuildApplication(args, restartSignal, databaseResetSignal);
+                    ExceptionDispatchInfo? disposeFailure = null;
+
+                    try
                     {
                         // Every start, so a log read after a deploy says which build wrote each line.
                         LogStarting(app.Logger, ProductVersion(), RuntimeInformation.FrameworkDescription);
 
                         // RunAsync without its own disposal, which would take app.log's sink with it before the catch
-                        // below could write to it; leaving this block disposes the host instead.
+                        // below could write to it; the finally disposes the host instead.
                         try
                         {
                             await app.StartAsync();
@@ -215,6 +219,25 @@ namespace DlnaServer.Host
                             throw;
                         }
                     }
+                    finally
+                    {
+                        try
+                        {
+                            await app.DisposeAsync();
+                        }
+                        catch (Exception exception)
+                        {
+                            // The host may have disposed its logger before the throw, so the fallback writes this one.
+                            await Serilog.Log.CloseAndFlushAsync();
+                            Serilog.Log.Logger = CreateFallbackLogger();
+                            LogDisposeFailed(exception);
+                            isStopLogged = true;
+                            disposeFailure = ExceptionDispatchInfo.Capture(exception);
+                        }
+                    }
+
+                    // Reached only when the host stopped cleanly; after a failure that one propagates, both logged.
+                    disposeFailure?.Throw();
                 }
                 while (restartSignal.IsRestartRequested);
             }
@@ -724,6 +747,14 @@ namespace DlnaServer.Host
             Serilog.Log.ForContext(typeof(Program)).Fatal(
                 exception,
                 "The server stopped on an exception it did not handle, and the process exits with it");
+        }
+
+        // Its own message, so the log says the failure came while the host was being disposed, after it had stopped.
+        private static void LogDisposeFailed(Exception exception)
+        {
+            Serilog.Log.ForContext(typeof(Program)).Fatal(
+                exception,
+                "Disposing the server's services failed after it stopped, and the process exits with that exception");
         }
 
         /// <summary>
