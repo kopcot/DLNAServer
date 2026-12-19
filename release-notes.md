@@ -8,6 +8,14 @@ worth telling you about is added to the version it belongs to.
 
 ---
 
+## 2.3
+
+**The admin pages have a new look.** In the dark theme they sit on a deep violet-plum background with the icon's light blue for headings and links; in both themes cards have a soft gradient, the labels above figures and over table columns are set in small spaced capital letters, and buttons look like keys that press down when clicked. The light theme keeps its familiar blue colours. Which theme you see still follows your device's light or dark setting.
+
+**`logs/slowQuery.log` now starts each run of the server with a line naming its version**, keeps a slow command's text in full rather than its first 400 characters, and says how many rows a slow change touched.
+
+Upgrading costs nothing: the index is kept and no rescan is needed.
+
 ## 2.2
 
 **Security fix.** A library the server's logging depends on had two known high-severity security problems. It is updated, and the update ships inside the server itself, so pulling the image or installing the archive is all it takes - the .NET runtime on the NAS needs no change for it.
@@ -16,7 +24,7 @@ worth telling you about is added to the version it belongs to.
 
 **An edit to `appsettings.json` now takes effect at the next restart** - `AllowedHosts` and the logging levels in it among them, where some of it used to apply while the server ran. `config.json`, which the Settings page writes, still applies without one.
 
-**The Dashboard's counts and *Search files* answer faster on a large library**, and a scan spends less time matching subtitle files to their films. Folders and files you have hidden stay hidden exactly as before. `logs/slowQuery.log` now starts each run of the server with a line naming its version, keeps a slow command's text in full rather than its first 400 characters, and says how many rows a slow change touched.
+**The Dashboard's counts and *Search files* answer faster on a large library**, and a scan spends less time matching subtitle files to their films. Folders and files you have hidden stay hidden exactly as before.
 
 Upgrading costs nothing: the index is kept and no rescan is needed.
 

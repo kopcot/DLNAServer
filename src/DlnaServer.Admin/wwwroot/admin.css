@@ -5,27 +5,39 @@
     The device icon (Resources/images/icons/large.png) is light blue #b9e1fa bands with a darker blue edge on a
     slate side face; the media-kind icons are amber #fec409 outlined in navy #112b35. The pastels cannot
     carry text on white, so where a colour has to be read it stays in the icon's hue family and is darkened.
+    That holds for the light theme. The dark theme's surfaces - a deep violet-plum - and every shape, the
+    keycap buttons, the gradient cards and the uppercase labels, are ADR 0056; the accent stays the icon's sky.
 */
 :root {
     color-scheme: light dark;
 
     --sky: #b9e1fa;
     --amber: #fec409;
-    /* The media-kind icons' outline: the text colour here, and the text on the accent in the dark. */
+    /* The media-kind icons' outline: the text colour in the light theme. */
     --navy: #112b35;
 
     --ink: var(--navy);
+    --heading: var(--ink);
     --muted: #52707a;
     --line: #e1eaed;
     /* A control's boundary - inputs, outlined buttons - which WCAG 1.4.11 wants at 3:1; --line is for dividers. */
     --edge: #638e9c;
     --panel: #ffffff;
+    /* A card is a gentle top-to-bottom gradient between these two, edged with --card-edge. */
+    --panel-top: #ffffff;
+    --panel-bottom: #f7fafb;
+    --card-edge: var(--line);
+    --field: var(--ground);
     --ground: #f4f7f8;
+    --ground-image: none;
     --accent: #1c6b9c;
-    --on-accent: #ffffff;
+    --primary: var(--accent);
+    --on-primary: #ffffff;
+    --primary-edge: var(--accent);
     /* The current page in the menu: one of the icon's bands. */
     --band: var(--sky);
     --band-ink: var(--ink);
+    --band-edge: transparent;
     --warn: #8f6400;
 
     /* Go and stop, for a pair of buttons where one commits to something irreversible and one backs out. */
@@ -34,28 +46,51 @@
 
     /* The icon's own cast shadow: soft, downward, tinted with the navy rather than grey. */
     --shadow: 0 1px 2px rgb(17 43 53 / 6%), 0 4px 14px -4px rgb(17 43 53 / 10%);
-    --radius: 12px;
-    --radius-control: 8px;
+    /* A button is a keycap: a lit top edge, a darker lip under it, and a press that sinks it. */
+    --keycap: inset 0 1px 0 rgb(255 255 255 / 80%), inset 0 -2px 0 rgb(17 43 53 / 10%), 0 2px 0 rgb(17 43 53 / 14%), 0 4px 8px -2px rgb(17 43 53 / 14%);
+    --keycap-pressed: inset 0 1px 2px rgb(17 43 53 / 16%), 0 1px 0 rgb(17 43 53 / 12%);
+    /* The glows are dark-theme only: a coloured blur on white reads as a smudge. */
+    --glow: 0 0 0 transparent;
+    --band-glow: none;
+
+    --font: "Trebuchet MS", "Lucida Grande", "Lucida Sans Unicode", "Lucida Sans", Arial, sans-serif;
+    --radius: 14px;
+    --radius-control: 10px;
+    --radius-pill: 999px;
 }
 
+/* Every dark value is a token in this one block, so another selector can carry the same theme by repeating it. */
 @media (prefers-color-scheme: dark) {
     :root {
-        --ink: #e3edf1;
-        --muted: #93abb5;
-        --line: #28343a;
-        --edge: #58757e;
-        --panel: #172024;
-        --ground: #0f1619;
+        color-scheme: dark;
+        --ink: #eee7ff;
+        --heading: var(--sky);
+        --muted: #b4aac5;
+        --line: #4a3f61;
+        --edge: #8a74ad;
+        --panel: #231c36;
+        --panel-top: #2b2240;
+        --panel-bottom: #1b172b;
+        --card-edge: #696080;
+        --field: #1d182c;
+        --ground: #0d0b16;
+        --ground-image: radial-gradient(circle at top left, #1f1b29, #0d0b16 45%, #08070d);
 
-        /* The icon's own light blue and amber become the accent and the warning here: on a dark ground
-           they are the readable ones. */
+        /* The icon's own light blue and amber are the accent and the warning here: on plum they are the readable ones. */
         --accent: var(--sky);
-        --on-accent: var(--navy);
-        --band: color-mix(in srgb, var(--sky) 16%, var(--panel));
-        --band-ink: var(--sky);
+        --primary: color-mix(in srgb, var(--sky) 16%, var(--panel-top));
+        --on-primary: var(--sky);
+        --primary-edge: rgb(185 225 250 / 80%);
+        --band: linear-gradient(180deg, rgb(80 55 91 / 82%), rgb(40 29 50 / 90%));
+        --band-ink: var(--ink);
+        --band-edge: var(--sky);
         --warn: var(--amber);
 
-        --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 4px 14px -4px rgb(0 0 0 / 40%);
+        --shadow: 0 12px 34px rgb(0 0 0 / 60%), inset 0 1px 0 rgb(255 255 255 / 3.5%);
+        --keycap: inset 0 1px 0 rgb(255 255 255 / 15%), inset 0 -2px 0 rgb(4 2 9 / 52%), 0 3px 0 rgb(4 2 9 / 92%), 0 6px 11px rgb(0 0 0 / 34%);
+        --keycap-pressed: inset 0 1px 0 rgb(255 255 255 / 10%), inset 0 -1px 0 rgb(4 2 9 / 52%), 0 1px 0 rgb(4 2 9 / 92%), 0 2px 4px rgb(0 0 0 / 30%);
+        --glow: 0 0 10px rgb(185 225 250 / 30%);
+        --band-glow: 0 0 7px rgb(185 225 250 / 45%);
     }
 }
 
@@ -63,10 +98,12 @@
 
 body {
     margin: 0;
-    background: var(--ground);
+    background: var(--ground-image), var(--ground);
+    background-attachment: fixed;
     color: var(--ink);
     accent-color: var(--accent);
-    font: 15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    /* 15px with a unitless 1.5 keeps a 22.5px line box whatever the font: the Virtualize row heights depend on it. */
+    font: 15px/1.5 var(--font);
 }
 
 /* Links in running text take the accent too; without it they were the browser's blue, and purple once visited. */
@@ -78,9 +115,10 @@ a { color: var(--accent); }
 /* Inside a scrolling box an outside ring is clipped by the box's own edges, so it is drawn inside there. */
 .scroller :focus-visible { outline-offset: -2px; }
 
-/* Colour changes on hover are the only motion here, and they stay off for anyone who asked for less. */
+/* Colour changes on hover and a button's press are the only motion here; only the animation is gated, so for anyone who asked
+   for less the colours change at once and the press is still a 1px step, just not an animated one. */
 @media (prefers-reduced-motion: no-preference) {
-    a, button { transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s; }
+    a, button { transition: background-color .15s, border-color .15s, color .15s, box-shadow .1s cubic-bezier(.2, .75, .25, 1), transform .1s cubic-bezier(.2, .75, .25, 1); }
 }
 
 .layout { display: flex; min-height: 100vh; }
@@ -88,8 +126,8 @@ a { color: var(--accent); }
 .sidebar {
     width: 220px;
     flex: 0 0 220px;
-    background: var(--panel);
-    border-right: 1px solid var(--line);
+    background: linear-gradient(180deg, var(--panel-top), var(--panel-bottom));
+    border-right: 1px solid var(--card-edge);
     padding: 20px 0;
 
     /*
@@ -115,10 +153,12 @@ a { color: var(--accent); }
     display: flex;
     align-items: center;
     gap: 10px;
-    font-weight: 650;
-    font-size: 16px;
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: .06em;
+    text-transform: uppercase;
     padding: 0 20px 18px;
-    color: var(--ink);
+    color: var(--heading);
 }
 
 /* The device icon itself, as a television's source list shows it - rounded like the icon's own corners. */
@@ -138,12 +178,13 @@ a { color: var(--accent); }
 .nav a {
     display: block;
     margin: 1px 10px;
-    padding: 8px 12px;
+    padding: 7px 11px;
+    border: 1px solid transparent;
     border-radius: var(--radius-control);
     color: var(--ink);
     text-decoration: none;
 }
-.nav a:hover { background: var(--ground); }
+.nav a:hover { background: var(--field); border-color: var(--line); }
 .nav li.sub a { padding-left: 28px; font-size: 14px; color: var(--muted); }
 .nav li.sub a:hover { color: var(--accent); }
 
@@ -158,25 +199,29 @@ a { color: var(--accent); }
     font-size: 12px;
 }
 
-/* The page you are on is one of the icon's bands - the stripe the eye looks for to say "you are here".
+/* The page you are on is one of the icon's bands - in the dark a lit plum key with a sky edge - the stripe the eye looks for to say "you are here".
    The sub-item selector is load-bearing: `.nav li.sub a` outranks `.nav a.active`, and without it a current
    sub-item kept --muted on the band, 3.84:1. */
 .nav a.active,
 .nav li.sub a.active {
     color: var(--band-ink);
-    font-weight: 600;
+    font-weight: 700;
     background: var(--band);
+    border-color: var(--band-edge);
+    box-shadow: var(--glow);
+    text-shadow: var(--band-glow);
 }
 
 .content { flex: 1 1 auto; padding: 32px; max-width: 1160px; }
 
-h1 { font-size: 26px; font-weight: 650; letter-spacing: -.01em; line-height: 1.25; margin: 0 0 6px; }
-h2 { font-size: 17px; font-weight: 650; margin: 28px 0 12px; }
+h1, h2 { color: var(--heading); }
+h1 { font-size: 26px; font-weight: 700; letter-spacing: .02em; line-height: 1.25; margin: 0 0 6px; }
+h2 { font-size: 18px; font-weight: 700; letter-spacing: .01em; margin: 28px 0 12px; }
 .lede { color: var(--muted); margin: 0 0 28px; max-width: 75ch; }
 
 .panel {
-    background: var(--panel);
-    border: 1px solid var(--line);
+    background: linear-gradient(180deg, var(--panel-top), var(--panel-bottom));
+    border: 1px solid var(--card-edge);
     border-radius: var(--radius);
     box-shadow: var(--shadow);
     padding: 20px 24px;
@@ -191,7 +236,7 @@ h2 { font-size: 17px; font-weight: 650; margin: 28px 0 12px; }
 
 /* A card inside a card - Change file type under a file's facts - is already lifted by its parent, so it
    drops the shadow, and it keeps a gap from whatever ends above it. */
-.panel .panel { box-shadow: none; }
+.panel .panel { box-shadow: none; background: var(--field); }
 .panel * + .panel { margin-top: 14px; }
 
 /* The browser's own placeholder grey falls short of 4.5:1 on the field ground in both themes. */
@@ -261,7 +306,7 @@ h2 { font-size: 17px; font-weight: 650; margin: 28px 0 12px; }
     max-width: min(320px, calc(100vw - 32px));
     overflow-wrap: anywhere;
     padding: 6px 9px;
-    border: 1px solid var(--line);
+    border: 1px solid var(--card-edge);
     border-radius: var(--radius-control);
     background: var(--panel);
     color: var(--ink);
@@ -315,31 +360,35 @@ h2 { font-size: 17px; font-weight: 650; margin: 28px 0 12px; }
 /* A column whose figure sits at the foot, so a label that wraps onto two lines does not push its figure
    below the figures of the tiles beside it. */
 .stat { display: flex; flex-direction: column; }
-.stat .label { color: var(--muted); font-size: 13px; }
-.stat .value { margin-top: auto; padding-top: 2px; font-size: 26px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.stat .value { margin-top: auto; padding-top: 2px; font-size: 26px; font-weight: 700; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 .stat .value.over { color: var(--warn); }
+
+/* A label names the value beside or under it: small, uppercase and spaced. Never on a heading, a button or running text. */
+.stat .label, th, dl.meta dt { color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 
 
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); }
-th { color: var(--muted); font-size: 13px; font-weight: 600; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 tr:last-child td { border-bottom: none; }
 
 button, .button {
     font: inherit;
-    font-weight: 500;
+    font-weight: 700;
     padding: 7px 16px;
     border: 1px solid var(--edge);
     border-radius: var(--radius-control);
-    background: var(--panel);
+    background: linear-gradient(180deg, var(--panel-top), var(--field));
+    box-shadow: var(--keycap);
     color: var(--ink);
     cursor: pointer;
     text-decoration: none;
     display: inline-block;
 }
 button:hover, .button:hover { border-color: var(--accent); color: var(--accent); }
-button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* The press: the key sinks by a pixel and its lip shrinks under it. */
+button:active:not(:disabled), .button:active { transform: translateY(1px); box-shadow: var(--keycap-pressed); }
+button.primary { background: var(--primary); border-color: var(--primary-edge); color: var(--on-primary); }
 .tile img, .tile .noimg { border-bottom: 1px solid var(--line); }
 
 /* An action that throws something away is marked before it is pointed at, not only on hover: the warning
@@ -356,9 +405,9 @@ button.stop { background: var(--stop); border-color: var(--stop); color: #fff; }
 /* The three filled buttons darken identically on hover; outlined buttons recolour their border instead.
    A filter, not opacity: opacity let the page through and lightened them, and light --go fell to 4.42:1. */
 button.go:hover, button.stop:hover { color: #fff; }
-button.primary:hover { color: var(--on-accent); }
+button.primary:hover { color: var(--on-primary); }
 button.primary:hover, button.go:hover, button.stop:hover { filter: brightness(.9); }
-button:disabled { opacity: .5; cursor: default; }
+button:disabled { opacity: .5; cursor: default; box-shadow: none; }
 
 .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 /* The preview page's downloads sit at the row's far end, apart from Previous/Next. */
@@ -385,7 +434,7 @@ button:disabled { opacity: .5; cursor: default; }
     padding: 6px 9px;
     border: 1px solid var(--edge);
     border-radius: var(--radius-control);
-    background: var(--ground);
+    background: var(--field);
     color: var(--ink);
     width: min(320px, 100%);
 }
@@ -400,7 +449,7 @@ td input[type=text], td select, .actions input[type=number] {
     padding: 4px 8px;
     border: 1px solid var(--edge);
     border-radius: var(--radius-control);
-    background: var(--ground);
+    background: var(--field);
     color: var(--ink);
 }
 
@@ -417,7 +466,7 @@ td input[type=text], td select, .actions input[type=number] {
     padding: 6px 9px;
     border: 1px solid var(--edge);
     border-radius: var(--radius-control);
-    background: var(--ground);
+    background: var(--field);
     color: var(--ink);
     width: 100%;
     cursor: pointer;
@@ -425,22 +474,26 @@ td input[type=text], td select, .actions input[type=number] {
 
 .field input[type=file]::file-selector-button {
     font: inherit;
+    font-weight: 700;
     margin: 0 10px 0 0;
     padding: 5px 12px;
     border: 1px solid var(--edge);
     border-radius: var(--radius-control);
-    background: var(--panel);
+    background: linear-gradient(180deg, var(--panel-top), var(--field));
+    box-shadow: var(--keycap);
     color: var(--ink);
     cursor: pointer;
 }
 
 .field input[type=file]::-webkit-file-upload-button {
     font: inherit;
+    font-weight: 700;
     margin: 0 10px 0 0;
     padding: 5px 12px;
     border: 1px solid var(--edge);
     border-radius: var(--radius-control);
-    background: var(--panel);
+    background: linear-gradient(180deg, var(--panel-top), var(--field));
+    box-shadow: var(--keycap);
     color: var(--ink);
     cursor: pointer;
 }
@@ -473,11 +526,13 @@ td input[type=text], td select, .actions input[type=number] {
     border: none;
     border-radius: 0;
     background: none;
+    box-shadow: none;
     font: inherit;
     color: inherit;
     text-align: left;
 }
 .collapse-toggle:hover { border-color: transparent; color: var(--accent); }
+.collapse-toggle:active:not(:disabled) { transform: none; box-shadow: none; }
 .collapse-toggle .chevron { font-size: 15px; line-height: 1; color: var(--muted); }
 .collapse-toggle .collapse-summary { font-size: 13px; font-weight: 400; }
 
@@ -552,6 +607,8 @@ td input[type=text], td select, .actions input[type=number] {
 /* An action's result sits directly under the buttons that caused it, so it needs a gap from them - and
    none below when it is the last thing in its card. */
 .actions + .notice { margin-top: 12px; }
+/* The same gap before a list of what the buttons do: without it the keycaps' lip sat on the first label. */
+.actions + dl.meta { margin-top: 14px; }
 .panel > .notice:last-child, .savebar > .notice { margin-bottom: 0; }
 /* A refused save joins every reason into one message; capped, so on a phone it cannot cover the screen the
    operator has to scroll to reach the field it names. */
@@ -566,7 +623,8 @@ html:has(.savebar) { scroll-padding-bottom: 96px; }
     bottom: 0;
     z-index: 3;
     padding: 12px 0;
-    background: var(--ground);
+    background: var(--ground-image), var(--ground);
+    background-attachment: fixed;
     border-top: 1px solid var(--line);
 }
 
@@ -592,10 +650,12 @@ html:has(.savebar) { scroll-padding-bottom: 96px; }
     padding: 6px 2px 0;
     font-size: 11px;
 }
-.tileactions button { padding: 2px 7px; font-size: 11px; }
+/* Too small for a keycap's lip: a flat pill instead. */
+.tileactions button { padding: 2px 8px; font-size: 11px; border-radius: var(--radius-pill); box-shadow: none; }
+.tileactions button:active:not(:disabled) { transform: none; box-shadow: none; }
 .tile {
-    background: var(--panel);
-    border: 1px solid var(--line);
+    background: linear-gradient(180deg, var(--panel-top), var(--panel-bottom));
+    border: 1px solid var(--card-edge);
     border-radius: var(--radius);
     box-shadow: var(--shadow);
     overflow: hidden;
@@ -607,7 +667,7 @@ html:has(.savebar) { scroll-padding-bottom: 96px; }
        nothing between here and the body establishes a containing block. */
     position: relative;
 }
-.tile:hover { border-color: var(--accent); }
+.tile:hover { border-color: var(--accent); box-shadow: var(--shadow), var(--glow); }
 .tile img { width: 100%; height: 118px; object-fit: cover; display: block; background: var(--ground); }
 .tile .noimg {
     height: 118px;
@@ -749,8 +809,10 @@ html:has(.savebar) { scroll-padding-bottom: 96px; }
     border: none;
     border-radius: 8px;
     background: none;
+    box-shadow: none;
     cursor: zoom-in;
 }
+.photozoom:active:not(:disabled) { transform: none; box-shadow: none; }
 
 /*
     The photo viewer. Fixed rather than a <dialog> or a panel in the flow: the sidebar is sticky and the
@@ -849,8 +911,7 @@ html:has(.modal) { overflow: hidden; }
     display: block;
 }
 
-dl.meta { display: grid; grid-template-columns: max-content 1fr; gap: 4px 18px; margin: 0; }
-dl.meta dt { color: var(--muted); }
+dl.meta { display: grid; grid-template-columns: max-content 1fr; gap: 4px 18px; margin: 0; align-items: baseline; }
 /* Breaks only a token too long for the line - a path, a hash - rather than splitting every word anywhere. */
 dl.meta dd { margin: 0; overflow-wrap: anywhere; }
 
@@ -877,7 +938,7 @@ dl.meta dd { margin: 0; overflow-wrap: anywhere; }
     padding: 12px 16px;
     background: var(--panel);
     color: var(--ink);
-    border: 1px solid var(--edge);
+    border: 1px solid var(--card-edge);
     border-radius: var(--radius);
     box-shadow: var(--shadow);
 }
@@ -974,7 +1035,7 @@ dl.meta dd { margin: 0; overflow-wrap: anywhere; }
     h1 { font-size: 19px; }
     h2 { font-size: 16px; margin-top: 22px; }
 
-    .panel { padding: 14px; border-radius: 10px; }
+    .panel { padding: 14px; border-radius: 12px; }
 
     .grid { gap: 10px; }
     .grid + .grid { margin-top: 10px; }
@@ -997,10 +1058,9 @@ dl.meta dd { margin: 0; overflow-wrap: anywhere; }
     /* Label above value: two grid columns cannot hold a long file path beside its label. */
     dl.meta { grid-template-columns: 1fr; gap: 0; }
 
+    /* Narrower than the .08em of a wide screen: the long uppercase labels already wrap on a phone. */
     dl.meta dt {
         margin-top: 10px;
-        font-size: 12px;
-        text-transform: uppercase;
         letter-spacing: .04em;
     }
 

@@ -19,7 +19,7 @@ today keep working. The internals are new.
 > uptime carries no record of the workload — and confirmation on a real television of the four DIDL
 > fields added on 2026-09-06.
 >
-> **Version `2.2.1219`.** It is `Major.Minor.MonthDate`, and each project carries its own, so a number
+> **Version `2.3.1219`.** It is `Major.Minor.MonthDate`, and each project carries its own, so a number
 > says which assembly changed. The one on the About page is the host's, which is the product version;
 > the assembly table on that page lists the rest. `release-notes.md` says what changed for whoever runs the server,
 > one entry per `Major.Minor`; `docs/` holds everything internal. `release-notes.md` and `LICENSE` are

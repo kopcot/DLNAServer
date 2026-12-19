@@ -9,8 +9,8 @@ Every standing decision about this server lives here, one file per decision. Thi
 - **File name:** `NNNN-kebab-case-title.md`, four digits, numbered in the order the decisions were taken.
 - **Numbers 0001 to 0033 are the old standing-decision numbers**, so a reference to "standing decision 20" in a source comment, a test or `history.md` means [0020](0020-avi-maps-to-video-x-msvideo.md). Each of those files says so in its header.
 - **Sections:** Context (why the question came up), Decision (what was decided, in the words it was recorded in), Consequences (what follows from it, and what not to report).
-- **Status values:** `Proposed` (written down, not yet agreed), `Accepted` (in force), `Superseded by NNNN` (replaced; the file stays so old references still resolve), `Deprecated` (no longer applies, nothing replaces it).
-- **A new decision takes the next free number.** A decision that changes an old one is a new ADR that supersedes it; the old file is not rewritten, only its status line changes.
+- **Status values:** `Proposed` (written down, not yet agreed), `Accepted` (in force), `Superseded by NNNN` (replaced; the file stays so old references still resolve), `Amended by NNNN` (still in force, with the parts named on its status line replaced by that ADR), `Deprecated` (no longer applies, nothing replaces it).
+- **A new decision takes the next free number.** A decision that changes an old one is a new ADR that supersedes it; the old file is not rewritten, only its status line changes. An ADR that replaces only part of an older one says so in an `Amends:` field under its date, linking that ADR, and the older one's status becomes `Accepted, amended by NNNN`.
 
 ## Index
 
@@ -54,7 +54,7 @@ Every standing decision about this server lives here, one file per decision. Thi
 | [0036](0036-media-port-answers-local-network-only.md) | The media port answers the local network only | Accepted | 2026-10-26 |
 | [0037](0037-base-images-by-tag-not-digest.md) | The Dockerfile names its base images by tag, not by digest | Accepted | 2026-11-10 |
 | [0038](0038-admin-ui-tests-drive-the-real-host.md) | Admin UI tests drive the real host with Selenium, Linux CI only | Accepted | 2026-11-10 |
-| [0039](0039-admin-colours-and-shape-come-from-the-device-icon.md) | The admin UI takes its colours and shapes from the server's own icon | Accepted | 2026-11-10 |
+| [0039](0039-admin-colours-and-shape-come-from-the-device-icon.md) | The admin UI takes its colours and shapes from the server's own icon | Accepted, amended by 0056 | 2026-11-10 |
 | [0040](0040-removal-limit-is-two-constants.md) | The removal limit is two constants, and covers rows outside every source folder | Accepted | 2026-11-28 |
 | [0041](0041-database-commands-tagged-with-class-and-method.md) | Database commands are tagged with the class and method that send them | Accepted | 2026-11-29 |
 | [0042](0042-default-audio-track-resolved-per-column.md) | A listing finds the default audio track once per column, and has no index for it | Accepted | 2026-11-29 |
@@ -71,5 +71,6 @@ Every standing decision about this server lives here, one file per decision. Thi
 | [0053](0053-browse-answered-outside-soapcore.md) | Browse is answered outside SoapCore, with SoapCore's bytes | Accepted | 2026-12-01 |
 | [0054](0054-forced-collections-do-not-compact-and-wait-for-a-payload.md) | Forced collections do not compact, and wait for a payload worth collecting | Accepted | 2026-12-02 |
 | [0055](0055-scan-wide-reads-judge-hiding-per-folder.md) | The Dashboard count and the file search judge hiding per folder, with the same result | Accepted | 2026-12-19 |
+| [0056](0056-admin-dark-theme-and-shapes-follow-a-plum-keycap-style.md) | The admin dark theme takes a violet-plum surface palette, and both themes take its shapes | Accepted | 2026-12-19 |
 
 0035 is a catalogue rather than a single decision: every CI/CD failure the repository has had, with the run ids, the error, the fix commit and how to keep it from coming back. The decisions it led to are recorded in it and, where they have their own ADR, linked.

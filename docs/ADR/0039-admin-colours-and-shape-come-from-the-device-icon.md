@@ -1,6 +1,6 @@
 # 0039. The admin UI takes its colours and shapes from the server's own icon
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [0056](0056-admin-dark-theme-and-shapes-follow-a-plum-keycap-style.md) - its dark theme and its shapes
 - **Date:** 2026-11-10
 
 Reporting this decision as a defect is a known false positive - see the [index](README.md).
