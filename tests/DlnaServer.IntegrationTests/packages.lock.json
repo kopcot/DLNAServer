@@ -16,12 +16,12 @@
       },
       "Microsoft.NET.Test.Sdk": {
         "type": "Direct",
-        "requested": "[18.12.1, )",
-        "resolved": "18.12.1",
-        "contentHash": "FEa+0F6L7tnsfPriTXNewdOZGVw3wapniu5vv8eKqbJT/OuRjdx5YvK+lsXmqx2crG1TOwGWkK/7LtZb89t0tw==",
+        "requested": "[18.13.0, )",
+        "resolved": "18.13.0",
+        "contentHash": "YuUKyZeUpli+YIYAHEEp4G4LzAAL5YtiQtIk6ZugaGIq0T1VHC/kMlu/gCsP3+bIPR9nGy9tRCyLrcx3BhR/hQ==",
         "dependencies": {
-          "Microsoft.CodeCoverage": "18.12.1",
-          "Microsoft.TestPlatform.TestHost": "18.12.1"
+          "Microsoft.CodeCoverage": "18.13.0",
+          "Microsoft.TestPlatform.TestHost": "18.13.0"
         }
       },
       "NUnit": {
@@ -58,8 +58,8 @@
       },
       "Microsoft.CodeCoverage": {
         "type": "Transitive",
-        "resolved": "18.12.1",
-        "contentHash": "YJgMKy6H8zMREx6Nii5SNV3nbrdYbh6q3Q1C2Vf4HG+XvjAjr1eN1I1de5s6PqHyfpOTHyPRzSoqbXQJjteuOA=="
+        "resolved": "18.13.0",
+        "contentHash": "O8AU4DCcO3P0PTkdW5lmXLwvYhF0Kv9EyDZTmNRxhlZuRUEcZxVlvOIlASW9zSMiQT6UPgsqdKFqo+pcKIMRfg=="
       },
       "Microsoft.Data.Sqlite.Core": {
         "type": "Transitive",
@@ -274,15 +274,15 @@
       },
       "Microsoft.TestPlatform.ObjectModel": {
         "type": "Transitive",
-        "resolved": "18.12.1",
-        "contentHash": "zC7MEDdL3+5TJYz/oUz0yResq/rUM48Y4GEGBFoIdgiN7oAD7OuXjBpqC4CAtFKjkFpxnwpV+cH74KaoNEEz/w=="
+        "resolved": "18.13.0",
+        "contentHash": "frrT68FSqHP+wHDF6AoOflZwmfCstO2psxu6qhvY3K4F5ewvf02OrQ+Yy25kBQGy4SPQ/d24kVOZxy9i/9/NtQ=="
       },
       "Microsoft.TestPlatform.TestHost": {
         "type": "Transitive",
-        "resolved": "18.12.1",
-        "contentHash": "DseGRfQFK8/bqlgLJzEJm2WB012KLH/CvP0EPFJO23tJB5cTk90AqKgjT1aVkQVC2o/qz3hRUek3DkVUbRd7vA==",
+        "resolved": "18.13.0",
+        "contentHash": "XvZpGSw5K8plUz7/FtT9VBb3BKuIr7bvJDLch7ADaG1wuQD4B309zC1sFulSbfYyYXKG9MLqM9ZgL1ForYorAw==",
         "dependencies": {
-          "Microsoft.TestPlatform.ObjectModel": "18.12.1"
+          "Microsoft.TestPlatform.ObjectModel": "18.13.0"
         }
       },
       "Serilog": {
@@ -387,8 +387,8 @@
       },
       "System.Diagnostics.DiagnosticSource": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "FiaK64a1hYTWYZTxr98yieZxO6aBujVr2SGuYQURv0AKzz0bsIENYTm8On/s70Llp+JXzgtW8jg6kf59zDZwuw=="
+        "resolved": "10.0.16",
+        "contentHash": "M6z1vC8HRSGwhlftKbTsAABDhucpwLWuvzxBmkLebGD7Yy0rBwdJZSFtwyFHIEyIojGWzhVsDPnK49La+8ehDg=="
       },
       "System.IO.Pipelines": {
         "type": "Transitive",
@@ -446,7 +446,7 @@
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
-          "DlnaServer.Admin": "[2.0.1202, )",
+          "DlnaServer.Admin": "[2.0.1219, )",
           "DlnaServer.Core": "[1.1.1202, )",
           "DlnaServer.Media": "[1.1.1202, )",
           "DlnaServer.Persistence": "[1.1.1219, )",
@@ -462,8 +462,8 @@
         "dependencies": {
           "DlnaServer.Core": "[1.1.1202, )",
           "MetadataExtractor": "[2.9.3, )",
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
-          "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.16, )",
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
           "SkiaSharp": "[4.159.0, )",
           "SkiaSharp.NativeAssets.Linux.NoDependencies": "[4.159.0, )",
           "Xabe.FFmpeg": "[6.0.2, )",
@@ -531,18 +531,18 @@
       },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {
         "type": "CentralTransitive",
-        "requested": "[10.0.15, )",
-        "resolved": "10.0.15",
-        "contentHash": "KczR2nV7ooeimtZxAawPht/FJUHnX+uoWy7y4pba+iaRQBwUM2NwtiqZg+/FpZDHUf2RkkzveGkhMTWDNzmDUA=="
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "kKh8j78Ec09QGH5Vp82pHxlPIa6U1svZPpGDdKSLK9/3sj02Ot93CDLGZQe8rX8T0ga8dGmD4cOJM302qwMzxw=="
       },
       "Microsoft.Extensions.Logging.Abstractions": {
         "type": "CentralTransitive",
-        "requested": "[10.0.15, )",
-        "resolved": "10.0.15",
-        "contentHash": "s5xzXGWqqlmmThMnQ1rnmL7QLwbluB2JqX9NaK8C9HPuHzN7kfmiddTRbwts5rQssATkh2B18RrofjeUD8g14A==",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "DBqfxE5p/mFWbrJECJHtSUL5PYVjcdFabCdhiolUiMAUNGAI56m2yxKKcpXvWczgNk0YECquO9lC5kh1T9nzig==",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.15",
-          "System.Diagnostics.DiagnosticSource": "10.0.15"
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.16",
+          "System.Diagnostics.DiagnosticSource": "10.0.16"
         }
       },
       "Serilog.AspNetCore": {
