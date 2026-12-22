@@ -50,9 +50,9 @@
       },
       "Selenium.WebDriver": {
         "type": "Direct",
-        "requested": "[4.54.0, )",
-        "resolved": "4.54.0",
-        "contentHash": "djqoNPLtvMpb3LFrOnD5bVJqHOP971psa93QmGPnSN0J9+imzvrvJBbsQNSM3DF7niSKq1YfNpw1Zxsd5UsQDA=="
+        "requested": "[4.55.0, )",
+        "resolved": "4.55.0",
+        "contentHash": "7NUOK2kmatg+AuMR2Tk6eIj6O3QVaOsFwYAWg3LK/4faYfkp25GNYS4BeMnLWv9lQGQq8ACNqxq8SPWc9+lFYw=="
       },
       "Microsoft.ApplicationInsights": {
         "type": "Transitive",
